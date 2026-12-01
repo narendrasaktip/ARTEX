@@ -1820,6 +1820,7 @@ type createTaskReq struct {
 	SourceTaskIDs        []string `json:"source_task_ids,omitempty"` // direct, read-only inherited source tasks
 	CompanyIDs           []int64  `json:"company_ids,omitempty"`     // links the company scope and snapshots its current assets; does not copy assets or force intent generation
 	TimeoutSeconds       int      `json:"timeout_seconds"`
+	Workers              int      `json:"workers,omitempty"`           // per-task concurrent work-agent count; 0/omitted = inherit the global `workers` setting
 	LLMRotate            *bool    `json:"llm_rotate"`                  // distribute worker intents across the ordered profiles
 	PlanHeartbeatSeconds int      `json:"plan_heartbeat_seconds"`      // planner heartbeat interval (seconds); 0/omitted = default 600 (10min); floor = default = 600, lower values are raised to 600
 	PlanQuietMode        *bool    `json:"plan_quiet_mode,omitempty"`   // planner quiet-mode switch (#86); omitted = default on; false = edge rounds always plan
@@ -1905,6 +1906,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		InterceptRules:  interceptRules,
 		LLMRotate:       req.LLMRotate,
 		TargetGate:      req.TargetGate,
+		Workers:         req.Workers,
 	})
 	if err != nil {
 		if errors.Is(err, db.ErrTaskCategoryInvalid) || errors.Is(err, db.ErrTaskCategoryNotFound) {
@@ -4021,6 +4023,9 @@ func (s *Server) settingsPayload() map[string]any {
 		// switch to the next profile when the current one is unavailable. bind_fallback only matters when the pool is on (default off).
 		"llm_pool_enabled":       s.m.LLMPoolEnabled(),
 		"llm_pool_bind_fallback": s.m.LLMPoolBindFallback(),
+		// Round-robin distribution across the whole chain (default off). Independent of the
+		// failover switch: it only changes which profile leads each request.
+		"llm_round_robin": s.m.LLMRoundRobin(),
 		// operation-constraint injection scope (default both on): splices this task's allow/deny constraints into the matching agents' system prompts.
 		"constraints_inject_planner": s.constraintInjectPlanner(),
 		"constraints_inject_worker":  s.constraintInjectWorker(),
@@ -4101,6 +4106,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		// provider chain rebuilt to take effect, via the changed → applyLLM path below.
 		LLMPoolEnabled      *bool `json:"llm_pool_enabled"`
 		LLMPoolBindFallback *bool `json:"llm_pool_bind_fallback"`
+		// Round-robin distribution across the whole chain (independent of failover). Also needs the chain rebuilt.
+		LLMRoundRobin *bool `json:"llm_round_robin"`
 		// operation-constraint injection scope switches (default both on); take effect immediately (planner/worker read them every round), no agent rebuild needed.
 		ConstraintsInjectPlanner *bool `json:"constraints_inject_planner"`
 		ConstraintsInjectWorker  *bool `json:"constraints_inject_worker"`
@@ -4303,7 +4310,14 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		changed = true
 	}
-	if req.LLMPoolEnabled != nil || req.LLMPoolBindFallback != nil {
+	if req.LLMRoundRobin != nil {
+		if err := s.m.SetLLMRoundRobin(*req.LLMRoundRobin); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		changed = true
+	}
+	if req.LLMPoolEnabled != nil || req.LLMPoolBindFallback != nil || req.LLMRoundRobin != nil {
 		// Pinned tasks' planner/worker and per-profile chat agents hold providers
 		// built under the OLD switch state — drop them so they pick up the new one.
 		s.invalidateProfileAgents()

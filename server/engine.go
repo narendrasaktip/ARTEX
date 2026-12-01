@@ -157,6 +157,10 @@ type Engine struct {
 	deadline     sync.Map // taskID -> int64 unix, absolute deadline (stamped on first run; 0/missing = no limit)
 	stamped      sync.Map // taskID -> bool, whether first_run_at has been stamped (once per process)
 	inflight     sync.Map // taskID -> *int64, count of in-flight planner.Plan + worker.Execute (for drain)
+	// workerSlots is the number of worker loops actually spawned per task, so a
+	// raised per-task worker count can be applied live (ScaleWorkers) instead of
+	// waiting for the next engine.Run.
+	workerSlots sync.Map // taskID -> int64
 	coordStarted sync.Map // taskID -> bool, whether the deadline coordinator has started (deduplicated across Run/reload)
 	budgets      sync.Map // taskID -> *agent.BudgetLedger, run budget meter (nil = no budget configured; see engine_budget.go)
 
@@ -405,6 +409,7 @@ func (e *Engine) StopTask(taskID string) {
 	e.runtimeMu.Unlock()
 
 	e.started.Delete(taskID)
+	e.workerSlots.Delete(taskID)
 	e.lastAct.Delete(taskID)
 	e.llmCalls.Delete(taskID)
 	e.paused.Delete(taskID)
@@ -958,7 +963,10 @@ func (e *Engine) Run(ctx context.Context, t *Task) {
 			Summary: "sandbox=off: task running without container sandbox (ARTEX_SANDBOX=off)",
 		})
 	}
-	workers := e.m.Workers()
+	workers := t.Workers
+	if workers <= 0 {
+		workers = e.m.Workers()
+	}
 	e.deleteMu.RLock()
 	if e.IsDeleting(t.ID) {
 		e.deleteMu.RUnlock()
@@ -979,9 +987,9 @@ func (e *Engine) Run(ctx context.Context, t *Task) {
 	runTaskRoutine(rt, func(loopCtx context.Context) { e.plannerLoop(loopCtx, t) })
 	runTaskRoutine(rt, func(loopCtx context.Context) { e.claimSweepLoop(loopCtx, t) })
 	for i := 0; i < workers; i++ {
-		name := fmt.Sprintf("work#%d", i+1)
-		runTaskRoutine(rt, func(loopCtx context.Context) { e.workerLoop(loopCtx, t, name) })
+		runTaskRoutine(rt, func(loopCtx context.Context) { e.workerLoop(loopCtx, t, i+1) })
 	}
+	e.workerSlots.Store(t.ID, int64(workers))
 	e.startDeadlineCoordinator(ctx, t) // task-level timeout timer (only when timeout>0; deduplicated)
 	// Kick the first planning round only when there are no active intents at all
 	// (open+running). For a task with seeded intents: the seed is already open, or the
@@ -991,6 +999,79 @@ func (e *Engine) Run(ctx context.Context, t *Task) {
 	if has, _ := t.Store.HasRunnableOrRunningIntent(); !has {
 		t.Notify() // kick the first planning round (acted on once LLM is ready)
 	}
+}
+
+// WorkerSlots returns the number of worker loops currently live for a task.
+func (e *Engine) WorkerSlots(taskID string) int {
+	if v, ok := e.workerSlots.Load(taskID); ok {
+		n, _ := v.(int64)
+		return int(n)
+	}
+	return 0
+}
+
+// RestartTask tears the task's loops down and starts them again so a lowered
+// worker count takes effect. The AbortTaskDeleted classification returns
+// in-flight intents to the frontier, so no work is lost. A paused task stays
+// paused (StopTask clears the flag).
+func (e *Engine) RestartTask(ctx context.Context, t *Task) {
+	if t == nil {
+		return
+	}
+	wasPaused := e.IsPaused(t.ID)
+	e.StopTask(t.ID)
+	e.Run(ctx, t)
+	if wasPaused {
+		e.paused.Store(t.ID, true)
+	}
+}
+
+// ScaleWorkers applies a new per-task worker count to an already-running task by
+// spawning the missing worker loops. Shrinking is not supported: existing loops
+// are never killed (they may be mid-intent), so a lower count only takes effect
+// on the next engine.Run. Returns the number of slots now live.
+func (e *Engine) ScaleWorkers(t *Task) int {
+	if t == nil {
+		return 0
+	}
+	want := t.Workers
+	if want <= 0 {
+		want = e.m.Workers()
+	}
+	if want <= 0 {
+		return 0
+	}
+	e.deleteMu.RLock()
+	defer e.deleteMu.RUnlock()
+	if e.IsDeleting(t.ID) {
+		return 0
+	}
+	if _, running := e.started.Load(t.ID); !running {
+		return 0 // not started yet: Run will size it correctly
+	}
+	var cur int64
+	if v, ok := e.workerSlots.Load(t.ID); ok {
+		cur, _ = v.(int64)
+	}
+	if int64(want) <= cur {
+		return int(cur)
+	}
+	e.runtimeMu.Lock()
+	rt := e.runtimes[t.ID]
+	e.runtimeMu.Unlock()
+	if rt == nil {
+		return int(cur)
+	}
+	add := want - int(cur)
+	rt.wg.Add(add)
+	for i := int(cur); i < want; i++ {
+		ordinal := i + 1
+		runTaskRoutine(rt, func(loopCtx context.Context) { e.workerLoop(loopCtx, t, ordinal) })
+	}
+	e.workerSlots.Store(t.ID, int64(want))
+	log.Printf("[engine] task %s scaled workers %d -> %d", t.ID, cur, want)
+	t.Notify()
+	return want
 }
 
 // plannerHeartbeatInterval parses a task's planner heartbeat interval.
@@ -1313,7 +1394,11 @@ func startClaimHeartbeat(store *db.ExplorationStore, interval time.Duration, lab
 	return func() { close(quit); <-done }
 }
 
-func (e *Engine) workerLoop(ctx context.Context, t *Task, name string) {
+// workerLoop runs one work-agent slot. ordinal identifies the slot (work#1,
+// work#2, ...) and pins it to a fixed chain profile under per-intent rotation,
+// so a slot keeps the same provider across every intent it runs.
+func (e *Engine) workerLoop(ctx context.Context, t *Task, ordinal int) {
+	name := fmt.Sprintf("work#%d", ordinal)
 	for {
 		select {
 		case <-ctx.Done():
@@ -1382,20 +1467,51 @@ func (e *Engine) runWorkerStep(ctx context.Context, t *Task, name string, worker
 // #376). Attaching the pin after execContextFor ensures a cached e.execCtx
 // does not drop it; attaching it after the paused/deleting check ensures a
 // rolled-back claim never advances the rotation counter.
-func (e *Engine) intentWorkContext(ctx context.Context, t *Task) (ectx, workCtx context.Context, workCancel context.CancelCauseFunc, ok bool) {
+//
+// name is the caller's worker label ("work#3"). A pool slot pins to the profile
+// at its own ordinal, so slot 1 always runs chain[0] and the mapping survives
+// across intents; a non-slot caller (the detached chat continuation) falls back
+// to the round-robin counter. Omitted name = round-robin.
+func (e *Engine) intentWorkContext(ctx context.Context, t *Task, name ...string) (ectx, workCtx context.Context, workCancel context.CancelCauseFunc, ok bool) {
 	ectx = e.clockCtx(e.execContextFor(ctx, t.ID), t, false) // cancellable by Pause; carries the task deadline
 	if ectx.Err() != nil || e.IsDeleting(t.ID) {
 		return ectx, nil, nil, false
 	}
 	// per-work child context so the planner's kill_work can stop just this work.
 	workCtx, workCancel = context.WithCancelCause(ectx)
-	// Per-intent LLM rotation (#85): each claimed worker intent runs on the
-	// next chain head. The pin travels through the run context into the
-	// provider resolver; non-worker roles and failover keep the active head.
-	if head, pinned := t.nextRotatedProfile(); pinned {
+	// Per-intent LLM rotation (#85): the pin travels through the run context
+	// into the provider resolver; non-worker roles and failover keep the active
+	// head. A pinned profile that is exhausted or breaker-tripped still fails
+	// over through the chain (currentFor treats the pin as a dispatch
+	// preference), so a dead profile never strands its slot.
+	ordinal := 0
+	if len(name) > 0 {
+		ordinal = workerOrdinal(name[0])
+	}
+	head, pinned := int64(0), false
+	if ordinal > 0 {
+		head, pinned = t.profileForSlot(ordinal)
+	} else {
+		head, pinned = t.nextRotatedProfile()
+	}
+	if pinned {
 		workCtx = withLLMProfilePin(workCtx, head)
 	}
 	return ectx, workCtx, workCancel, true
+}
+
+// workerOrdinal parses the slot number out of a worker label ("work#3" → 3).
+// Returns 0 for any other label, which selects the round-robin path.
+func workerOrdinal(name string) int {
+	rest, ok := strings.CutPrefix(name, "work#")
+	if !ok {
+		return 0
+	}
+	n, err := strconv.Atoi(rest)
+	if err != nil || n < 1 {
+		return 0
+	}
+	return n
 }
 
 // runIntent executes and fully settles one already-claimed (state=running) intent.
@@ -1414,7 +1530,7 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	e.stampFirstRun(t) // first real execution → stamp first_run_at + compute the deadline (only for tasks with a timeout)
 	e.touch(t.ID)
 	emit := func(r db.Activity) { e.emitActivity(t, r) }
-	ectx, workCtx, workCancel, ok := e.intentWorkContext(ctx, t)
+	ectx, workCtx, workCancel, ok := e.intentWorkContext(ctx, t, name)
 	if !ok {
 		if err := t.Store.SettleIntentClaim(intent.ID, token, "open"); err != nil {
 			log.Printf("[worker %s] task %s intent #%d claim rollback failed: %v", name, t.ID, intent.ID, err)

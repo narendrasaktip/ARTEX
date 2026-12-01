@@ -40,6 +40,7 @@ export interface Task {
   archive_blocked_by_task_id?: string; // live direct dependent that must be archived first
   company_ids?: number[]; // associated company scopes; current company assets join the task at creation
   coverage_enabled?: boolean; // asset coverage feature switch (fixed at creation, on by default); false = do not compute/show coverage
+  workers?: number; // per-task work-agent count; 0/absent = inherit the global setting
   planning?: TaskPlanning; // planner recovery state; task detail only, absent without a planner_progress row
 }
 
@@ -1064,6 +1065,8 @@ export interface Settings {
   llm_pool_enabled?: boolean; // false by default
   // Whether agents/tasks bound to a specific profile also fall back to the pool chain on failure. Default false = binding is exclusive.
   llm_pool_bind_fallback?: boolean;
+  // Rotate the whole chain instead of only within equal-priority groups, so every profile leads its share of requests. Needs llm_pool_enabled.
+  llm_round_robin?: boolean;
   // Operation constraint injection scope (both on by default): splice the task's allow/deny constraints into the matching agent's system prompt.
   constraints_inject_planner?: boolean;
   constraints_inject_worker?: boolean;
@@ -1262,6 +1265,7 @@ export interface LLMPoolMember {
 export interface LLMPoolStatus {
   enabled: boolean;
   bind_fallback: boolean;
+  round_robin: boolean; // spread requests across the whole chain instead of only within equal-priority groups
   chain: LLMPoolMember[];
 }
 

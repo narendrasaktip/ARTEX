@@ -63,11 +63,16 @@ export function TaskLLMProfileChain({
   const rotationID = React.useId();
   const [workerBinding, setWorkerBinding] = React.useState<number | null>(null);
   const [bindingCheckFailed, setBindingCheckFailed] = React.useState(false);
+  const [workers, setWorkers] = React.useState(0);
   React.useEffect(() => {
     api
       .agents()
       .then((agents) => setWorkerBinding(agents.find((a) => a.key === "worker")?.llm_profile_id ?? null))
       .catch(() => setBindingCheckFailed(true));
+    api
+      .settings()
+      .then((s) => setWorkers(s.workers ?? 0))
+      .catch(() => setWorkers(0));
   }, []);
   const profilesByID = React.useMemo(() => new Map(profiles.map((profile) => [profile.id, profile])), [profiles]);
   const itemIDs = React.useMemo(() => profiles.map((profile) => profile.id), [profiles]);
@@ -148,6 +153,28 @@ export function TaskLLMProfileChain({
                 "Set concurrent worker count to at least 2 in System settings before starting the task. In-flight calls keep their provider. Exhausted profiles are skipped until the chain is reset.",
               )}
             </p>
+          )}
+          {rotate && value.length > 0 && (
+            <div className="grid gap-1 rounded-lg border border-dashed p-2.5">
+              <span className="font-medium text-xs">{t("Worker slot → profile")}</span>
+              <div className="flex flex-wrap gap-1.5">
+                {Array.from({ length: Math.max(workers, 1) }, (_, i) => {
+                  const id = value[i % value.length];
+                  return (
+                    <Badge key={i} variant="secondary" className="font-mono text-xs">
+                      {`work#${i + 1} → ${profilesByID.get(id)?.name ?? `#${id}`}`}
+                    </Badge>
+                  );
+                })}
+              </div>
+              {workers > value.length && (
+                <p className="text-muted-foreground text-xs">
+                  {t(
+                    "Slots beyond the chain length wrap around, so several workers share a profile. Raise the chain length to spread across more providers.",
+                  )}
+                </p>
+              )}
+            </div>
           )}
         </div>
       )}

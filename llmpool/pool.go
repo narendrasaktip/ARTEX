@@ -50,7 +50,19 @@ type Pool struct {
 	members []*Member // in chain order (active first, then priority DESC)
 	health  *Registry
 	rr      atomic.Uint64 // rotates the starting point within an equal-priority group
+	// roundRobin rotates the starting point across the WHOLE chain instead of
+	// only within equal-rank groups, so every profile leads its share of
+	// requests. Failover still walks the rest of the chain on error.
+	roundRobin atomic.Bool
 }
+
+// SetRoundRobin switches between "active head always leads" (false, default) and
+// "every profile leads in turn" (true). Safe to call while requests are in
+// flight; the next request picks up the new mode.
+func (p *Pool) SetRoundRobin(on bool) { p.roundRobin.Store(on) }
+
+// RoundRobin reports the current distribution mode.
+func (p *Pool) RoundRobin() bool { return p.roundRobin.Load() }
 
 // New builds a Pool over members (already in chain order). Returns nil when the
 // chain is empty. A single-member chain is still a valid Pool — it just behaves
@@ -180,7 +192,25 @@ func (p *Pool) order(req llm.CompletionRequest) []*Member {
 	if len(open) == 0 {
 		return p.members[:1] // last resort: probe the head rather than stall
 	}
-	return rotateGroups(open, p.rr.Add(1)-1)
+	n := p.rr.Add(1) - 1
+	if p.roundRobin.Load() {
+		return rotateAll(open, n)
+	}
+	return rotateGroups(open, n)
+}
+
+// rotateAll rotates the whole chain by n, so every profile leads its share of
+// requests (true round-robin). Failover order after the leader is the chain
+// order, unchanged — a request that fails on its leader still walks the rest.
+func rotateAll(in []*Member, n uint64) []*Member {
+	if len(in) < 2 {
+		return in
+	}
+	off := int(n % uint64(len(in)))
+	out := make([]*Member, 0, len(in))
+	out = append(out, in[off:]...)
+	out = append(out, in[:off]...)
+	return out
 }
 
 // rotateGroups rotates each run of equal-ranked members by n, so profiles sharing

@@ -330,6 +330,47 @@ func TestEqualRankRotates(t *testing.T) {
 	}
 }
 
+// Round-robin mode spreads requests across the WHOLE chain, head included, so
+// every profile leads its share. Failover order after the leader is unchanged.
+func TestRoundRobinSpreadsAcrossWholeChain(t *testing.T) {
+	head := okProv("head", "H")
+	p := New([]*Member{
+		member(1, "head", RankActive, head),
+		member(2, "a", 5, okProv("a", "a")),
+		member(3, "b", 5, okProv("b", "b")),
+	}, NewRegistry(nil, nil))
+	p.SetRoundRobin(true)
+	if !p.RoundRobin() {
+		t.Fatal("RoundRobin() did not report the enabled mode")
+	}
+	first := map[string]int{}
+	for range 6 {
+		txt, _ := drain(p.Stream(context.Background(), llm.CompletionRequest{}))
+		first[txt]++
+	}
+	for _, want := range []string{"H", "a", "b"} {
+		if first[want] != 2 {
+			t.Fatalf("round-robin did not spread evenly: %v", first)
+		}
+	}
+}
+
+// Round-robin must not weaken failover: a failing leader still walks the chain.
+func TestRoundRobinKeepsFailover(t *testing.T) {
+	p := New([]*Member{
+		member(1, "head", RankActive, failProv("head", 402)),
+		member(2, "a", 5, okProv("a", "a")),
+		member(3, "b", 5, okProv("b", "b")),
+	}, NewRegistry(nil, nil))
+	p.SetRoundRobin(true)
+	for range 6 {
+		txt, err := drain(p.Stream(context.Background(), llm.CompletionRequest{}))
+		if err != nil || (txt != "a" && txt != "b") {
+			t.Fatalf("failover under round-robin: txt=%q err=%v", txt, err)
+		}
+	}
+}
+
 // The head keeps its own rank and never joins a rotation group.
 func TestHeadAlwaysFirst(t *testing.T) {
 	head := okProv("head", "H")

@@ -65,18 +65,21 @@ type Task struct {
 	CompanyIDs        []int64 `json:"company_ids,omitempty"`
 	Status            string  `json:"status"` // persisted lifecycle status (done/failed/timeout are terminal; empty/other is derived from runtime state)
 	// Task-level timeout (see docs/task-timeout-and-settle-design.md). DeadlineAt/FirstRunAt are unix seconds, 0 = unset/not yet run.
-	TimeoutSeconds       int                    `json:"timeout_seconds"`
-	PlanHeartbeatSeconds int                    `json:"plan_heartbeat_seconds"` // planner heartbeat trigger interval (seconds)
-	PlanQuietMode        bool                   `json:"plan_quiet_mode"`        // planner quiet-mode switch (#86), editable mid-run
-	CoverageEnabled      bool                   `json:"coverage_enabled"`       // asset coverage feature switch (fixed at creation, on by default)
-	FirstRunAt           int64                  `json:"first_run_at,omitempty"`
-	DeadlineAt           int64                  `json:"deadline_at,omitempty"`
-	Store                *pgdb.ExplorationStore `json:"-"`
-	Guard                *guard.Guard           `json:"-"`
-	TargetGuard          *guard.Guard           `json:"-"` // planner and main-agent hooks: target gate only
-	notify               chan struct{}
-	lifecycleMu          sync.RWMutex
-	llmMu                sync.RWMutex
+	TimeoutSeconds       int  `json:"timeout_seconds"`
+	PlanHeartbeatSeconds int  `json:"plan_heartbeat_seconds"` // planner heartbeat trigger interval (seconds)
+	PlanQuietMode        bool `json:"plan_quiet_mode"`        // planner quiet-mode switch (#86), editable mid-run
+	CoverageEnabled      bool `json:"coverage_enabled"`       // asset coverage feature switch (fixed at creation, on by default)
+	// Workers is the per-task concurrent work-agent count; 0 = inherit the
+	// global `workers` setting at engine.Run.
+	Workers     int                    `json:"workers"`
+	FirstRunAt  int64                  `json:"first_run_at,omitempty"`
+	DeadlineAt  int64                  `json:"deadline_at,omitempty"`
+	Store       *pgdb.ExplorationStore `json:"-"`
+	Guard       *guard.Guard           `json:"-"`
+	TargetGuard *guard.Guard           `json:"-"` // planner and main-agent hooks: target gate only
+	notify      chan struct{}
+	lifecycleMu sync.RWMutex
+	llmMu       sync.RWMutex
 	// targetGate is the task's opt-in to the approval gate for asset targets.
 	// Atomic: it is switched through the API while tool calls read it.
 	targetGate  atomic.Bool
@@ -201,10 +204,11 @@ func (t *Task) llmStateSnapshot() taskLLMState {
 	}
 }
 
-// nextRotatedProfile returns the chain head for the NEXT claimed worker
-// intent under per-intent rotation (#85): strict round-robin over the task's
-// chain. The active head stays authoritative for every non-worker role and for
-// failover ordering; rotation only distributes worker lanes across heads.
+// nextRotatedProfile returns the chain head for the NEXT non-slot run under
+// per-intent rotation (#85): strict round-robin over the task's chain. Pool
+// slots use profileForSlot instead; this path serves the detached chat
+// continuation, which has no slot ordinal. The active head stays authoritative
+// for every non-worker role and for failover ordering.
 func (t *Task) nextRotatedProfile() (int64, bool) {
 	t.llmMu.RLock()
 	defer t.llmMu.RUnlock()
@@ -217,6 +221,28 @@ func (t *Task) nextRotatedProfile() (int64, bool) {
 	pick := ids[t.rotateNext%len(ids)]
 	t.rotateNext++
 	return pick, true
+}
+
+// profileForSlot returns the chain head pinned to worker slot ordinal (1-based)
+// under per-intent rotation: slot 1 → chain[0], slot 2 → chain[1], wrapping at
+// the end. A slot keeps its profile for every intent it runs, so the
+// provider-side cache prefix stays warm and the profile↔worker mapping is
+// predictable; a slot that retires frees its profile for the next slot started
+// at the same ordinal. Profiles beyond the worker count stay unused while
+// rotation is on — raise the worker count to spread across more of the chain.
+// Returns false when rotation is off or the chain is empty (the caller then
+// keeps the active head).
+func (t *Task) profileForSlot(ordinal int) (int64, bool) {
+	if ordinal < 1 {
+		return 0, false
+	}
+	t.llmMu.RLock()
+	defer t.llmMu.RUnlock()
+	ids := t.LLMProfileIDs
+	if !t.LLMRotate || len(ids) == 0 {
+		return 0, false
+	}
+	return ids[(ordinal-1)%len(ids)], true
 }
 
 func (t *Task) setLLMState(profileID, activeID *int64, profileIDs []int64, revision int64, state, reason string, rotate ...bool) bool {
@@ -327,8 +353,12 @@ const (
 	// active profile" switches to the next profile automatically when the current one is
 	// unavailable (out of credit/dead key/rate limit/service error).
 	// settingLLMPoolBindFallback only matters while failover is on: off by default, an agent/task explicitly bound to a profile uses only it and fails hard; on, a failing bound profile falls back to the chain.
+	// settingLLMRoundRobin enables round-robin distribution of requests across all profiles
+	// in the chain, regardless of failover state. When on, every request is routed to the
+	// next profile in the chain, cycling through all available profiles.
 	settingLLMPoolOn           = "llm_pool_enabled"
 	settingLLMPoolBindFallback = "llm_pool_bind_fallback"
+	settingLLMRoundRobin       = "llm_round_robin"
 	// Task concurrency cap: switch + limit. Off by default; when on the default limit is 5 (see defaultConcurrencyLimit).
 	settingConcurrencyOn    = "task_concurrency_enabled"
 	settingConcurrencyLimit = "task_concurrency_limit"
@@ -666,6 +696,24 @@ func (m *Manager) LLMPoolBindFallback() bool {
 // rebuild agents (applyLLM) afterwards.
 func (m *Manager) SetLLMPoolBindFallback(on bool) error {
 	return m.pg.SetBool(settingLLMPoolBindFallback, on)
+}
+
+// LLMRoundRobin reports whether requests are spread round-robin across the whole
+// chain instead of always starting at the active head (off by default;
+// settings.llm_round_robin). Independent of LLMPoolEnabled: failover decides what
+// happens on failure, round-robin decides which profile leads each request.
+// Read when the chain is built, so a change needs a rebuild — putSettings does it.
+func (m *Manager) LLMRoundRobin() bool {
+	if m.pg == nil {
+		return false
+	}
+	return m.pg.GetBool(settingLLMRoundRobin, false)
+}
+
+// SetLLMRoundRobin persists the round-robin toggle. Callers rebuild agents
+// (applyLLM) afterwards so it takes effect.
+func (m *Manager) SetLLMRoundRobin(on bool) error {
+	return m.pg.SetBool(settingLLMRoundRobin, on)
 }
 
 // WebSearch returns the current web-search config: whether it is enabled, the
@@ -1038,6 +1086,7 @@ func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Inter
 		TimeoutSeconds: pt.TimeoutSeconds, PlanHeartbeatSeconds: pt.PlanHeartbeatSeconds,
 		PlanQuietMode:   pt.PlanQuietMode,
 		CoverageEnabled: pt.CoverageEnabled,
+		Workers:         pt.Workers,
 		FirstRunAt:      unixOrZero(pt.FirstRunAt), DeadlineAt: unixOrZero(pt.DeadlineAt),
 		Store: store, Guard: guard.NewWithInterceptor(ic), TargetGuard: guard.NewTargetOnly(ic), notify: make(chan struct{}, 1),
 		interceptor: ic,
@@ -1117,6 +1166,8 @@ func (m *Manager) UpdateTaskMetadata(taskID string, patch pgdb.TaskPatch) (*Task
 	// planning round (edge or heartbeat) already respects the new value.
 	task.PlanQuietMode = updated.PlanQuietMode
 	task.targetGate.Store(updated.TargetGate)
+	// Workers is read once at engine.Run, so a change applies to the next start.
+	task.Workers = updated.Workers
 	return task, nil
 }
 

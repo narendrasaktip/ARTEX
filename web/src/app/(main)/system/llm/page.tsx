@@ -147,7 +147,11 @@ function PoolSheet({
     return stopPolling;
   }, [open, pool, onReload]);
 
-  async function toggle(patch: { llm_pool_enabled?: boolean; llm_pool_bind_fallback?: boolean }) {
+  async function toggle(patch: {
+    llm_pool_enabled?: boolean;
+    llm_pool_bind_fallback?: boolean;
+    llm_round_robin?: boolean;
+  }) {
     if (busy) return;
     setBusy(true);
     try {
@@ -155,6 +159,8 @@ function PoolSheet({
       await onReload();
       if (patch.llm_pool_enabled !== undefined) {
         toast.success(patch.llm_pool_enabled ? t("LLM pool enabled") : t("LLM pool disabled"));
+      } else if (patch.llm_round_robin !== undefined) {
+        toast.success(patch.llm_round_robin ? t("Round-robin enabled") : t("Round-robin disabled"));
       } else {
         toast.success(t("Fallback settings updated"));
       }
@@ -229,6 +235,23 @@ function PoolSheet({
                   disabled={busy}
                   onCheckedChange={(v) => void toggle({ llm_pool_bind_fallback: v })}
                   aria-label={t("Bound-config failure fallback toggle")}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
+                <div className="grid gap-0.5">
+                  <Label className="text-sm">{t("Round-robin across the whole chain")}</Label>
+                  <p className="text-muted-foreground text-xs">
+                    {t(
+                      "Off by default: the active profile always leads and the rest are only tried on failure. When on, every profile leads its share of requests in turn; failover still walks the rest of the chain on error.",
+                    )}
+                  </p>
+                </div>
+                <Switch
+                  checked={pool?.round_robin ?? false}
+                  disabled={busy}
+                  onCheckedChange={(v) => void toggle({ llm_round_robin: v })}
+                  aria-label={t("Round-robin toggle")}
                 />
               </div>
 

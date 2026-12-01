@@ -608,6 +608,24 @@ export default function TasksPage() {
     [load],
   );
 
+  const setTaskWorkers = React.useCallback(
+    async (task: Task, workers: number) => {
+      try {
+        await api.setTaskWorkers(task.id, workers);
+        toast.success(
+          workers > 0
+            ? t("Task #{id} set to {count} work agents", { id: task.id, count: workers })
+            : t("Task #{id} now inherits the global work agent count", { id: task.id }),
+        );
+        lastRef.current = "";
+        load();
+      } catch (error) {
+        toast.error(t("Save failed: {error}", { error: (error as Error).message }));
+        throw error;
+      }
+    },
+    [load],
+  );
   const queueTaskArchive = React.useCallback(
     async (task: Task) => {
       try {
@@ -1031,6 +1049,7 @@ export default function TasksPage() {
                       onRename={renameTask}
                       onTogglePinned={toggleTaskPinned}
                       onArchive={queueTaskArchive}
+                      onSetWorkers={setTaskWorkers}
                       selected={selectedIds.has(task.id)}
                       onSelectedChange={toggleSelected}
                     />
@@ -1217,6 +1236,7 @@ const TaskRow = React.memo(function TaskRow({
   onRename,
   onTogglePinned,
   onArchive,
+  onSetWorkers,
   selected,
   onSelectedChange,
 }: {
@@ -1227,6 +1247,7 @@ const TaskRow = React.memo(function TaskRow({
   onRename: (task: Task, name: string) => Promise<void>;
   onTogglePinned: (task: Task) => Promise<void>;
   onArchive: (task: Task) => Promise<void>;
+  onSetWorkers: (task: Task, workers: number) => Promise<void>;
   selected: boolean;
   onSelectedChange: (id: string, checked: boolean) => void;
 }) {
@@ -1349,6 +1370,7 @@ const TaskRow = React.memo(function TaskRow({
             </Link>
           </Button>
           <TaskControlButton task={task} onControl={onControl} />
+          <TaskWorkersDialog task={task} onSetWorkers={onSetWorkers} />
           <TaskPinAction task={task} onTogglePinned={onTogglePinned} />
           <TaskArchiveAction task={task} onArchive={onArchive} />
           <DeleteTaskDialog task={task} onDelete={onDelete} />
@@ -1481,6 +1503,86 @@ function TaskPinAction({ task, onTogglePinned }: { task: Task; onTogglePinned: (
     >
       {taskPinIcon(pinning, pinned)}
     </Button>
+  );
+}
+
+// TaskWorkersDialog edits the per-task work-agent count of an existing task. 0/empty
+// clears the override so the task inherits the global setting again.
+function TaskWorkersDialog({
+  task,
+  onSetWorkers,
+}: {
+  task: Task;
+  onSetWorkers: (task: Task, workers: number) => Promise<void>;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const [value, setValue] = React.useState(String(task.workers ?? 0));
+  const [saving, setSaving] = React.useState(false);
+
+  React.useEffect(() => {
+    if (open) setValue(String(task.workers ?? 0));
+  }, [open, task.workers]);
+
+  async function save() {
+    const next = Math.max(0, Math.floor(Number(value) || 0));
+    setSaving(true);
+    try {
+      await onSetWorkers(task, next);
+      setOpen(false);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !saving && setOpen(next)}>
+      <DialogTrigger asChild>
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label={t("Set work agents for task #{id}", { id: task.id })}
+          title={t("Work agents")}
+        >
+          <SlidersHorizontalIcon />
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle>{t("Work agents")}</DialogTitle>
+          <DialogDescription>
+            {t(
+              "Concurrent work agents for this task. Empty or 0 inherits the global setting. Raising it on a running task applies immediately; lowering it applies on the next start.",
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-2">
+          <Label htmlFor={`workers-${task.id}`}>{t("work agents")}</Label>
+          <Input
+            id={`workers-${task.id}`}
+            type="number"
+            min={0}
+            className="w-40"
+            placeholder={t("Empty = global setting")}
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") void save();
+            }}
+          />
+        </div>
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button variant="outline" disabled={saving}>
+              {t("Cancel")}
+            </Button>
+          </DialogClose>
+          <Button onClick={save} disabled={saving}>
+            {saving ? <Loader2Icon className="animate-spin" /> : <SaveIcon />}
+            {t("Save")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -3236,6 +3338,7 @@ function CreateTaskSheet({
   const [creating, setCreating] = React.useState(false);
   const [timeoutMin, setTimeoutMin] = React.useState(""); // task-level timeout (minutes); empty/0 = no limit
   const [heartbeatMin, setHeartbeatMin] = React.useState("10"); // planner heartbeat (minutes); default 10, minimum 10 (matching the backend)
+  const [workers, setWorkers] = React.useState(""); // per-task work-agent count; empty/0 = inherit the global setting
   const [seedFirstIntent, setSeedFirstIntent] = React.useState(false); // dispatch a seed intent at creation so the worker starts without waiting for the first planner round; off by default, standard plan-then-execute
   const [coverageEnabled, setCoverageEnabled] = React.useState(true); // asset coverage feature; on by default. Off = no coverage computed/displayed, no scope accumulation, scope-related tools hidden (company links unaffected)
   const [interceptRules, setInterceptRules] = React.useState<AssetInterceptRuleInput[]>([]); // task-level asset intercept rules (this task only, never entering the global table)
@@ -3304,6 +3407,7 @@ function CreateTaskSheet({
         sourceTaskIds: sourceTaskIDs,
         companyIds: companyIDs,
         timeoutSeconds: timeoutSec,
+        workers: Math.max(0, Math.floor(Number(workers) || 0)),
         seedFirstIntent,
         planHeartbeatSeconds: heartbeatSec,
         coverageEnabled,
@@ -3331,6 +3435,7 @@ function CreateTaskSheet({
       setLLMRotate(false);
       setTimeoutMin("");
       setHeartbeatMin("10");
+      setWorkers("");
       setSeedFirstIntent(false);
       setCoverageEnabled(true);
       setInterceptRules([]);
@@ -3625,6 +3730,23 @@ function CreateTaskSheet({
                   <p className="text-muted-foreground text-xs">
                     {t(
                       "When this much time has passed since the last planning round ended or the task started, with no triggers in between, a planning round fires automatically (deadlock backstop + wakes supervision of running workers). Minimum 10 minutes.",
+                    )}
+                  </p>
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="workers">{t("work agents")}</Label>
+                  <Input
+                    id="workers"
+                    type="number"
+                    min={0}
+                    className="w-40"
+                    placeholder={t("Empty = global setting")}
+                    value={workers}
+                    onChange={(e) => setWorkers(e.target.value)}
+                  />
+                  <p className="text-muted-foreground text-xs">
+                    {t(
+                      "Concurrent work agents for this task. Empty or 0 inherits the global setting; a change applies the next time the task starts.",
                     )}
                   </p>
                 </div>

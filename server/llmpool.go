@@ -312,7 +312,12 @@ func (s *Server) poolChain(headID int64, headProv llm.Provider, headCfg agent.Co
 	if len(members) < 2 {
 		return nil // nothing to fail over to
 	}
-	return llmpool.New(members, s.llmHealth)
+	pool := llmpool.New(members, s.llmHealth)
+	// Round-robin is independent of failover: it only changes which member
+	// leads each request. Read here (chain build time), so a toggle needs the
+	// same rebuild as the failover switch — putSettings does that.
+	pool.SetRoundRobin(s.m.LLMRoundRobin())
+	return pool
 }
 
 // poolForActive wraps the globally-active provider in the failover chain. Returns
@@ -369,6 +374,7 @@ func (s *Server) llmPoolStatus() map[string]any {
 	out := map[string]any{
 		"enabled":       false,
 		"bind_fallback": false,
+		"round_robin":   false,
 		"chain":         []LLMPoolMemberStatus{},
 	}
 	if s.m == nil || s.m.pg == nil {
@@ -376,6 +382,7 @@ func (s *Server) llmPoolStatus() map[string]any {
 	}
 	out["enabled"] = s.m.LLMPoolEnabled()
 	out["bind_fallback"] = s.m.LLMPoolBindFallback()
+	out["round_robin"] = s.m.LLMRoundRobin()
 
 	all, err := s.m.pg.ListProfiles()
 	if err != nil {

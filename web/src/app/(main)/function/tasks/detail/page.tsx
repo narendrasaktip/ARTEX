@@ -5,7 +5,16 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
-import { ArchiveIcon, ArrowLeftIcon, BrainIcon, CheckIcon, CircleAlertIcon, PauseIcon, PlayIcon } from "lucide-react";
+import {
+  ArchiveIcon,
+  ArrowLeftIcon,
+  BrainIcon,
+  CheckIcon,
+  CircleAlertIcon,
+  PauseIcon,
+  PlayIcon,
+  UsersIcon,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { StatusBadge } from "@/components/status-badge";
@@ -23,6 +32,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Popover,
   PopoverContent,
@@ -225,6 +235,87 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
   );
 }
 
+function TaskWorkersControl({ task, onUpdated }: { task: Task; onUpdated: () => void }) {
+  const [open, setOpen] = React.useState(false);
+  const [draft, setDraft] = React.useState(String(task.workers ?? 0));
+  const [saving, setSaving] = React.useState(false);
+  const current = task.workers ?? 0;
+  const handleOpenChange = (next: boolean) => {
+    if (saving) return;
+    if (next) setDraft(String(current));
+    setOpen(next);
+  };
+  const save = async () => {
+    const want = Number.parseInt(draft, 10);
+    if (!Number.isFinite(want) || want < 0) {
+      toast.error(t("Worker count must be 0 or more (0 = inherit the global setting)"));
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.setTaskWorkers(task.id, want);
+      toast.success(
+        want < current
+          ? t("Workers set to {count} · task restarted", { count: want })
+          : t("Workers set to {count}", { count: want }),
+      );
+      setOpen(false);
+      onUpdated();
+    } catch (e) {
+      toast.error(t("Update failed: {error}", { error: (e as Error).message }));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Popover open={open} onOpenChange={handleOpenChange}>
+      <PopoverTrigger asChild>
+        <Button
+          size="sm"
+          variant="outline"
+          aria-label={t("Change the task worker count")}
+          title={t("Concurrent work agents for this task")}
+        >
+          <UsersIcon data-icon="inline-start" />
+          <span className="tabular-nums">{current > 0 ? current : t("auto")}</span>
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-[min(20rem,calc(100vw-2rem))] gap-3 p-4">
+        <PopoverHeader>
+          <PopoverTitle>{t("Work agents")}</PopoverTitle>
+          <PopoverDescription>
+            {t("How many work agents run this task concurrently. 0 inherits the global setting.")}
+          </PopoverDescription>
+        </PopoverHeader>
+        <Input
+          type="number"
+          min={0}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") void save();
+          }}
+          disabled={saving}
+          aria-label={t("Worker count")}
+        />
+        {Number.parseInt(draft, 10) < current && (
+          <p className="text-muted-foreground text-xs">
+            {t("Lowering the count restarts the task so the new count takes effect.")}
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={() => setOpen(false)} disabled={saving}>
+            {t("Close")}
+          </Button>
+          <Button type="button" size="sm" onClick={save} disabled={saving}>
+            {saving && <Spinner data-icon="inline-start" />}
+            {t("Save")}
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
 function TaskDetailInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -433,6 +524,7 @@ function TaskDetailInner() {
           </code>
           <Separator orientation="vertical" className="mx-1 hidden h-4 sm:block" />
           <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
+          <TaskWorkersControl task={task} onUpdated={load} />
           <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
           {planning && (
             <>

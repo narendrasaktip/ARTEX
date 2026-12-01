@@ -3507,6 +3507,7 @@ export const settings: Settings = {
   workers: 3,
   llm_pool_enabled: true,
   llm_pool_bind_fallback: false,
+  llm_round_robin: true,
   noa_compaction: false,
 };
 
@@ -3515,6 +3516,7 @@ export const settings: Settings = {
 export const llmPool: LLMPoolStatus = {
   enabled: true,
   bind_fallback: false,
+  round_robin: true,
   chain: [
     {
       profile_id: "1",

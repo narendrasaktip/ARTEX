@@ -1,0 +1,552 @@
+diff --git a/llmpool/pool.go b/llmpool/pool.go
+index 25d709b..d28215e 100644
+--- a/llmpool/pool.go
++++ b/llmpool/pool.go
+@@ -50,8 +50,20 @@ type Pool struct {
+ 	members []*Member // in chain order (active first, then priority DESC)
+ 	health  *Registry
+ 	rr      atomic.Uint64 // rotates the starting point within an equal-priority group
++	// roundRobin rotates the starting point across the WHOLE chain instead of
++	// only within equal-rank groups, so every profile leads its share of
++	// requests. Failover still walks the rest of the chain on error.
++	roundRobin atomic.Bool
+ }
+ 
++// SetRoundRobin switches between "active head always leads" (false, default) and
++// "every profile leads in turn" (true). Safe to call while requests are in
++// flight; the next request picks up the new mode.
++func (p *Pool) SetRoundRobin(on bool) { p.roundRobin.Store(on) }
++
++// RoundRobin reports the current distribution mode.
++func (p *Pool) RoundRobin() bool { return p.roundRobin.Load() }
++
+ // New builds a Pool over members (already in chain order). Returns nil when the
+ // chain is empty. A single-member chain is still a valid Pool — it just behaves
+ // exactly like the bare provider.
+@@ -180,7 +192,25 @@ func (p *Pool) order(req llm.CompletionRequest) []*Member {
+ 	if len(open) == 0 {
+ 		return p.members[:1] // last resort: probe the head rather than stall
+ 	}
+-	return rotateGroups(open, p.rr.Add(1)-1)
++	n := p.rr.Add(1) - 1
++	if p.roundRobin.Load() {
++		return rotateAll(open, n)
++	}
++	return rotateGroups(open, n)
++}
++
++// rotateAll rotates the whole chain by n, so every profile leads its share of
++// requests (true round-robin). Failover order after the leader is the chain
++// order, unchanged — a request that fails on its leader still walks the rest.
++func rotateAll(in []*Member, n uint64) []*Member {
++	if len(in) < 2 {
++		return in
++	}
++	off := int(n % uint64(len(in)))
++	out := make([]*Member, 0, len(in))
++	out = append(out, in[off:]...)
++	out = append(out, in[:off]...)
++	return out
+ }
+ 
+ // rotateGroups rotates each run of equal-ranked members by n, so profiles sharing
+diff --git a/llmpool/pool_test.go b/llmpool/pool_test.go
+index a665323..1e3a33d 100644
+--- a/llmpool/pool_test.go
++++ b/llmpool/pool_test.go
+@@ -330,6 +330,47 @@ func TestEqualRankRotates(t *testing.T) {
+ 	}
+ }
+ 
++// Round-robin mode spreads requests across the WHOLE chain, head included, so
++// every profile leads its share. Failover order after the leader is unchanged.
++func TestRoundRobinSpreadsAcrossWholeChain(t *testing.T) {
++	head := okProv("head", "H")
++	p := New([]*Member{
++		member(1, "head", RankActive, head),
++		member(2, "a", 5, okProv("a", "a")),
++		member(3, "b", 5, okProv("b", "b")),
++	}, NewRegistry(nil, nil))
++	p.SetRoundRobin(true)
++	if !p.RoundRobin() {
++		t.Fatal("RoundRobin() did not report the enabled mode")
++	}
++	first := map[string]int{}
++	for range 6 {
++		txt, _ := drain(p.Stream(context.Background(), llm.CompletionRequest{}))
++		first[txt]++
++	}
++	for _, want := range []string{"H", "a", "b"} {
++		if first[want] != 2 {
++			t.Fatalf("round-robin did not spread evenly: %v", first)
++		}
++	}
++}
++
++// Round-robin must not weaken failover: a failing leader still walks the chain.
++func TestRoundRobinKeepsFailover(t *testing.T) {
++	p := New([]*Member{
++		member(1, "head", RankActive, failProv("head", 402)),
++		member(2, "a", 5, okProv("a", "a")),
++		member(3, "b", 5, okProv("b", "b")),
++	}, NewRegistry(nil, nil))
++	p.SetRoundRobin(true)
++	for range 6 {
++		txt, err := drain(p.Stream(context.Background(), llm.CompletionRequest{}))
++		if err != nil || (txt != "a" && txt != "b") {
++			t.Fatalf("failover under round-robin: txt=%q err=%v", txt, err)
++		}
++	}
++}
++
+ // The head keeps its own rank and never joins a rotation group.
+ func TestHeadAlwaysFirst(t *testing.T) {
+ 	head := okProv("head", "H")
+diff --git a/server/engine.go b/server/engine.go
+index 093c4cd..4dac4bf 100644
+--- a/server/engine.go
++++ b/server/engine.go
+@@ -979,8 +979,7 @@ func (e *Engine) Run(ctx context.Context, t *Task) {
+ 	runTaskRoutine(rt, func(loopCtx context.Context) { e.plannerLoop(loopCtx, t) })
+ 	runTaskRoutine(rt, func(loopCtx context.Context) { e.claimSweepLoop(loopCtx, t) })
+ 	for i := 0; i < workers; i++ {
+-		name := fmt.Sprintf("work#%d", i+1)
+-		runTaskRoutine(rt, func(loopCtx context.Context) { e.workerLoop(loopCtx, t, name) })
++		runTaskRoutine(rt, func(loopCtx context.Context) { e.workerLoop(loopCtx, t, i+1) })
+ 	}
+ 	e.startDeadlineCoordinator(ctx, t) // task-level timeout timer (only when timeout>0; deduplicated)
+ 	// Kick the first planning round only when there are no active intents at all
+@@ -1313,7 +1312,11 @@ func startClaimHeartbeat(store *db.ExplorationStore, interval time.Duration, lab
+ 	return func() { close(quit); <-done }
+ }
+ 
+-func (e *Engine) workerLoop(ctx context.Context, t *Task, name string) {
++// workerLoop runs one work-agent slot. ordinal identifies the slot (work#1,
++// work#2, ...) and pins it to a fixed chain profile under per-intent rotation,
++// so a slot keeps the same provider across every intent it runs.
++func (e *Engine) workerLoop(ctx context.Context, t *Task, ordinal int) {
++	name := fmt.Sprintf("work#%d", ordinal)
+ 	for {
+ 		select {
+ 		case <-ctx.Done():
+@@ -1382,22 +1385,53 @@ func (e *Engine) runWorkerStep(ctx context.Context, t *Task, name string, worker
+ // #376). Attaching the pin after execContextFor ensures a cached e.execCtx
+ // does not drop it; attaching it after the paused/deleting check ensures a
+ // rolled-back claim never advances the rotation counter.
+-func (e *Engine) intentWorkContext(ctx context.Context, t *Task) (ectx, workCtx context.Context, workCancel context.CancelCauseFunc, ok bool) {
++//
++// name is the caller's worker label ("work#3"). A pool slot pins to the profile
++// at its own ordinal, so slot 1 always runs chain[0] and the mapping survives
++// across intents; a non-slot caller (the detached chat continuation) falls back
++// to the round-robin counter. Omitted name = round-robin.
++func (e *Engine) intentWorkContext(ctx context.Context, t *Task, name ...string) (ectx, workCtx context.Context, workCancel context.CancelCauseFunc, ok bool) {
+ 	ectx = e.clockCtx(e.execContextFor(ctx, t.ID), t, false) // cancellable by Pause; carries the task deadline
+ 	if ectx.Err() != nil || e.IsDeleting(t.ID) {
+ 		return ectx, nil, nil, false
+ 	}
+ 	// per-work child context so the planner's kill_work can stop just this work.
+ 	workCtx, workCancel = context.WithCancelCause(ectx)
+-	// Per-intent LLM rotation (#85): each claimed worker intent runs on the
+-	// next chain head. The pin travels through the run context into the
+-	// provider resolver; non-worker roles and failover keep the active head.
+-	if head, pinned := t.nextRotatedProfile(); pinned {
++	// Per-intent LLM rotation (#85): the pin travels through the run context
++	// into the provider resolver; non-worker roles and failover keep the active
++	// head. A pinned profile that is exhausted or breaker-tripped still fails
++	// over through the chain (currentFor treats the pin as a dispatch
++	// preference), so a dead profile never strands its slot.
++	ordinal := 0
++	if len(name) > 0 {
++		ordinal = workerOrdinal(name[0])
++	}
++	head, pinned := int64(0), false
++	if ordinal > 0 {
++		head, pinned = t.profileForSlot(ordinal)
++	} else {
++		head, pinned = t.nextRotatedProfile()
++	}
++	if pinned {
+ 		workCtx = withLLMProfilePin(workCtx, head)
+ 	}
+ 	return ectx, workCtx, workCancel, true
+ }
+ 
++// workerOrdinal parses the slot number out of a worker label ("work#3" → 3).
++// Returns 0 for any other label, which selects the round-robin path.
++func workerOrdinal(name string) int {
++	rest, ok := strings.CutPrefix(name, "work#")
++	if !ok {
++		return 0
++	}
++	n, err := strconv.Atoi(rest)
++	if err != nil || n < 1 {
++		return 0
++	}
++	return n
++}
++
+ // runIntent executes and fully settles one already-claimed (state=running) intent.
+ // Both the pool worker loop (via runWorkerStep) and the human-message handler (via
+ // runDetachedIntent, a dedicated goroutine outside the worker pool) call it, so the
+@@ -1414,7 +1448,7 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
+ 	e.stampFirstRun(t) // first real execution → stamp first_run_at + compute the deadline (only for tasks with a timeout)
+ 	e.touch(t.ID)
+ 	emit := func(r db.Activity) { e.emitActivity(t, r) }
+-	ectx, workCtx, workCancel, ok := e.intentWorkContext(ctx, t)
++	ectx, workCtx, workCancel, ok := e.intentWorkContext(ctx, t, name)
+ 	if !ok {
+ 		if err := t.Store.SettleIntentClaim(intent.ID, token, "open"); err != nil {
+ 			log.Printf("[worker %s] task %s intent #%d claim rollback failed: %v", name, t.ID, intent.ID, err)
+diff --git a/server/llmpool.go b/server/llmpool.go
+index a918aa5..f13502e 100644
+--- a/server/llmpool.go
++++ b/server/llmpool.go
+@@ -312,7 +312,12 @@ func (s *Server) poolChain(headID int64, headProv llm.Provider, headCfg agent.Co
+ 	if len(members) < 2 {
+ 		return nil // nothing to fail over to
+ 	}
+-	return llmpool.New(members, s.llmHealth)
++	pool := llmpool.New(members, s.llmHealth)
++	// Round-robin is independent of failover: it only changes which member
++	// leads each request. Read here (chain build time), so a toggle needs the
++	// same rebuild as the failover switch — putSettings does that.
++	pool.SetRoundRobin(s.m.LLMRoundRobin())
++	return pool
+ }
+ 
+ // poolForActive wraps the globally-active provider in the failover chain. Returns
+@@ -369,6 +374,7 @@ func (s *Server) llmPoolStatus() map[string]any {
+ 	out := map[string]any{
+ 		"enabled":       false,
+ 		"bind_fallback": false,
++		"round_robin":   false,
+ 		"chain":         []LLMPoolMemberStatus{},
+ 	}
+ 	if s.m == nil || s.m.pg == nil {
+@@ -376,6 +382,7 @@ func (s *Server) llmPoolStatus() map[string]any {
+ 	}
+ 	out["enabled"] = s.m.LLMPoolEnabled()
+ 	out["bind_fallback"] = s.m.LLMPoolBindFallback()
++	out["round_robin"] = s.m.LLMRoundRobin()
+ 
+ 	all, err := s.m.pg.ListProfiles()
+ 	if err != nil {
+diff --git a/server/manager.go b/server/manager.go
+index 0e45455..0f34620 100644
+--- a/server/manager.go
++++ b/server/manager.go
+@@ -201,10 +201,11 @@ func (t *Task) llmStateSnapshot() taskLLMState {
+ 	}
+ }
+ 
+-// nextRotatedProfile returns the chain head for the NEXT claimed worker
+-// intent under per-intent rotation (#85): strict round-robin over the task's
+-// chain. The active head stays authoritative for every non-worker role and for
+-// failover ordering; rotation only distributes worker lanes across heads.
++// nextRotatedProfile returns the chain head for the NEXT non-slot run under
++// per-intent rotation (#85): strict round-robin over the task's chain. Pool
++// slots use profileForSlot instead; this path serves the detached chat
++// continuation, which has no slot ordinal. The active head stays authoritative
++// for every non-worker role and for failover ordering.
+ func (t *Task) nextRotatedProfile() (int64, bool) {
+ 	t.llmMu.RLock()
+ 	defer t.llmMu.RUnlock()
+@@ -219,6 +220,28 @@ func (t *Task) nextRotatedProfile() (int64, bool) {
+ 	return pick, true
+ }
+ 
++// profileForSlot returns the chain head pinned to worker slot ordinal (1-based)
++// under per-intent rotation: slot 1 → chain[0], slot 2 → chain[1], wrapping at
++// the end. A slot keeps its profile for every intent it runs, so the
++// provider-side cache prefix stays warm and the profile↔worker mapping is
++// predictable; a slot that retires frees its profile for the next slot started
++// at the same ordinal. Profiles beyond the worker count stay unused while
++// rotation is on — raise the worker count to spread across more of the chain.
++// Returns false when rotation is off or the chain is empty (the caller then
++// keeps the active head).
++func (t *Task) profileForSlot(ordinal int) (int64, bool) {
++	if ordinal < 1 {
++		return 0, false
++	}
++	t.llmMu.RLock()
++	defer t.llmMu.RUnlock()
++	ids := t.LLMProfileIDs
++	if !t.LLMRotate || len(ids) == 0 {
++		return 0, false
++	}
++	return ids[(ordinal-1)%len(ids)], true
++}
++
+ func (t *Task) setLLMState(profileID, activeID *int64, profileIDs []int64, revision int64, state, reason string, rotate ...bool) bool {
+ 	t.llmMu.Lock()
+ 	defer t.llmMu.Unlock()
+@@ -327,8 +350,12 @@ const (
+ 	// active profile" switches to the next profile automatically when the current one is
+ 	// unavailable (out of credit/dead key/rate limit/service error).
+ 	// settingLLMPoolBindFallback only matters while failover is on: off by default, an agent/task explicitly bound to a profile uses only it and fails hard; on, a failing bound profile falls back to the chain.
++	// settingLLMRoundRobin enables round-robin distribution of requests across all profiles
++	// in the chain, regardless of failover state. When on, every request is routed to the
++	// next profile in the chain, cycling through all available profiles.
+ 	settingLLMPoolOn           = "llm_pool_enabled"
+ 	settingLLMPoolBindFallback = "llm_pool_bind_fallback"
++	settingLLMRoundRobin       = "llm_round_robin"
+ 	// Task concurrency cap: switch + limit. Off by default; when on the default limit is 5 (see defaultConcurrencyLimit).
+ 	settingConcurrencyOn    = "task_concurrency_enabled"
+ 	settingConcurrencyLimit = "task_concurrency_limit"
+@@ -668,6 +695,24 @@ func (m *Manager) SetLLMPoolBindFallback(on bool) error {
+ 	return m.pg.SetBool(settingLLMPoolBindFallback, on)
+ }
+ 
++// LLMRoundRobin reports whether requests are spread round-robin across the whole
++// chain instead of always starting at the active head (off by default;
++// settings.llm_round_robin). Independent of LLMPoolEnabled: failover decides what
++// happens on failure, round-robin decides which profile leads each request.
++// Read when the chain is built, so a change needs a rebuild — putSettings does it.
++func (m *Manager) LLMRoundRobin() bool {
++	if m.pg == nil {
++		return false
++	}
++	return m.pg.GetBool(settingLLMRoundRobin, false)
++}
++
++// SetLLMRoundRobin persists the round-robin toggle. Callers rebuild agents
++// (applyLLM) afterwards so it takes effect.
++func (m *Manager) SetLLMRoundRobin(on bool) error {
++	return m.pg.SetBool(settingLLMRoundRobin, on)
++}
++
+ // WebSearch returns the current web-search config: whether it is enabled, the
+ // backend ("ddgs" | "brave-free" | "tavily" | "keenable" | "deepseek"), the
+ // Brave, Tavily and Keenable API keys (each empty unless set), and the
+diff --git a/server/server.go b/server/server.go
+index 6d7abd3..e92c713 100644
+--- a/server/server.go
++++ b/server/server.go
+@@ -4021,6 +4021,9 @@ func (s *Server) settingsPayload() map[string]any {
+ 		// switch to the next profile when the current one is unavailable. bind_fallback only matters when the pool is on (default off).
+ 		"llm_pool_enabled":       s.m.LLMPoolEnabled(),
+ 		"llm_pool_bind_fallback": s.m.LLMPoolBindFallback(),
++		// Round-robin distribution across the whole chain (default off). Independent of the
++		// failover switch: it only changes which profile leads each request.
++		"llm_round_robin": s.m.LLMRoundRobin(),
+ 		// operation-constraint injection scope (default both on): splices this task's allow/deny constraints into the matching agents' system prompts.
+ 		"constraints_inject_planner": s.constraintInjectPlanner(),
+ 		"constraints_inject_worker":  s.constraintInjectWorker(),
+@@ -4101,6 +4104,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
+ 		// provider chain rebuilt to take effect, via the changed → applyLLM path below.
+ 		LLMPoolEnabled      *bool `json:"llm_pool_enabled"`
+ 		LLMPoolBindFallback *bool `json:"llm_pool_bind_fallback"`
++		// Round-robin distribution across the whole chain (independent of failover). Also needs the chain rebuilt.
++		LLMRoundRobin *bool `json:"llm_round_robin"`
+ 		// operation-constraint injection scope switches (default both on); take effect immediately (planner/worker read them every round), no agent rebuild needed.
+ 		ConstraintsInjectPlanner *bool `json:"constraints_inject_planner"`
+ 		ConstraintsInjectWorker  *bool `json:"constraints_inject_worker"`
+@@ -4303,7 +4308,14 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
+ 		}
+ 		changed = true
+ 	}
+-	if req.LLMPoolEnabled != nil || req.LLMPoolBindFallback != nil {
++	if req.LLMRoundRobin != nil {
++		if err := s.m.SetLLMRoundRobin(*req.LLMRoundRobin); err != nil {
++			writeErr(w, 500, err.Error())
++			return
++		}
++		changed = true
++	}
++	if req.LLMPoolEnabled != nil || req.LLMPoolBindFallback != nil || req.LLMRoundRobin != nil {
+ 		// Pinned tasks' planner/worker and per-profile chat agents hold providers
+ 		// built under the OLD switch state — drop them so they pick up the new one.
+ 		s.invalidateProfileAgents()
+diff --git a/server/task_llm_rotation_test.go b/server/task_llm_rotation_test.go
+index 20d77cc..0a1c194 100644
+--- a/server/task_llm_rotation_test.go
++++ b/server/task_llm_rotation_test.go
+@@ -199,6 +199,47 @@ func TestRotationConcurrentDispatchAndUpdates(t *testing.T) {
+ 	wg.Wait()
+ }
+ 
++// A pool slot keeps one profile for its whole life: slot N → chain[(N-1)%len].
++// Retiring a slot frees its profile for the next slot started at that ordinal.
++func TestProfileForSlotIsStablePerOrdinal(t *testing.T) {
++	tk := &Task{LLMProfileIDs: []int64{10, 20, 30}, LLMRotate: true}
++	for _, tc := range []struct {
++		ordinal int
++		want    int64
++	}{{1, 10}, {2, 20}, {3, 30}, {4, 10}, {5, 20}} {
++		got, ok := tk.profileForSlot(tc.ordinal)
++		if !ok || got != tc.want {
++			t.Fatalf("slot %d: got=%d ok=%v want=%d", tc.ordinal, got, ok, tc.want)
++		}
++	}
++	// Repeated calls for the same slot never advance a counter.
++	for i := 0; i < 5; i++ {
++		if got, _ := tk.profileForSlot(2); got != 20 {
++			t.Fatalf("slot 2 drifted to %d", got)
++		}
++	}
++	if _, ok := tk.profileForSlot(0); ok {
++		t.Fatal("ordinal 0 must not pin")
++	}
++	if _, ok := (&Task{LLMProfileIDs: []int64{1}}).profileForSlot(1); ok {
++		t.Fatal("rotation off must not pin")
++	}
++	if _, ok := (&Task{LLMRotate: true}).profileForSlot(1); ok {
++		t.Fatal("empty chain must not pin")
++	}
++}
++
++func TestWorkerOrdinalParsesSlotLabels(t *testing.T) {
++	for _, tc := range []struct {
++		name string
++		want int
++	}{{"work#1", 1}, {"work#12", 12}, {"work#0", 0}, {"work#", 0}, {"work#x", 0}, {"chat", 0}, {"", 0}} {
++		if got := workerOrdinal(tc.name); got != tc.want {
++			t.Fatalf("workerOrdinal(%q)=%d want=%d", tc.name, got, tc.want)
++		}
++	}
++}
++
+ func TestNextRotatedProfileRoundRobin(t *testing.T) {
+ 	tk := &Task{LLMProfileIDs: []int64{3, 1, 2}, LLMRotate: true}
+ 	want := []int64{3, 1, 2, 3, 1}
+diff --git a/web/src/app/(main)/system/llm/page.tsx b/web/src/app/(main)/system/llm/page.tsx
+index 84f0a21..d2d3c98 100644
+--- a/web/src/app/(main)/system/llm/page.tsx
++++ b/web/src/app/(main)/system/llm/page.tsx
+@@ -147,7 +147,11 @@ function PoolSheet({
+     return stopPolling;
+   }, [open, pool, onReload]);
+ 
+-  async function toggle(patch: { llm_pool_enabled?: boolean; llm_pool_bind_fallback?: boolean }) {
++  async function toggle(patch: {
++    llm_pool_enabled?: boolean;
++    llm_pool_bind_fallback?: boolean;
++    llm_round_robin?: boolean;
++  }) {
+     if (busy) return;
+     setBusy(true);
+     try {
+@@ -155,6 +159,8 @@ function PoolSheet({
+       await onReload();
+       if (patch.llm_pool_enabled !== undefined) {
+         toast.success(patch.llm_pool_enabled ? t("LLM pool enabled") : t("LLM pool disabled"));
++      } else if (patch.llm_round_robin !== undefined) {
++        toast.success(patch.llm_round_robin ? t("Round-robin enabled") : t("Round-robin disabled"));
+       } else {
+         toast.success(t("Fallback settings updated"));
+       }
+@@ -232,6 +238,23 @@ function PoolSheet({
+                 />
+               </div>
+ 
++              <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
++                <div className="grid gap-0.5">
++                  <Label className="text-sm">{t("Round-robin across the whole chain")}</Label>
++                  <p className="text-muted-foreground text-xs">
++                    {t(
++                      "Off by default: the active profile always leads and the rest are only tried on failure. When on, every profile leads its share of requests in turn; failover still walks the rest of the chain on error.",
++                    )}
++                  </p>
++                </div>
++                <Switch
++                  checked={pool?.round_robin ?? false}
++                  disabled={busy}
++                  onCheckedChange={(v) => void toggle({ llm_round_robin: v })}
++                  aria-label={t("Round-robin toggle")}
++                />
++              </div>
++
+               <Separator />
+ 
+               <div className="grid gap-2">
+diff --git a/web/src/components/task-llm-profile-chain.tsx b/web/src/components/task-llm-profile-chain.tsx
+index be079fc..070de6f 100644
+--- a/web/src/components/task-llm-profile-chain.tsx
++++ b/web/src/components/task-llm-profile-chain.tsx
+@@ -63,11 +63,16 @@ export function TaskLLMProfileChain({
+   const rotationID = React.useId();
+   const [workerBinding, setWorkerBinding] = React.useState<number | null>(null);
+   const [bindingCheckFailed, setBindingCheckFailed] = React.useState(false);
++  const [workers, setWorkers] = React.useState(0);
+   React.useEffect(() => {
+     api
+       .agents()
+       .then((agents) => setWorkerBinding(agents.find((a) => a.key === "worker")?.llm_profile_id ?? null))
+       .catch(() => setBindingCheckFailed(true));
++    api
++      .settings()
++      .then((s) => setWorkers(s.workers ?? 0))
++      .catch(() => setWorkers(0));
+   }, []);
+   const profilesByID = React.useMemo(() => new Map(profiles.map((profile) => [profile.id, profile])), [profiles]);
+   const itemIDs = React.useMemo(() => profiles.map((profile) => profile.id), [profiles]);
+@@ -149,6 +154,28 @@ export function TaskLLMProfileChain({
+               )}
+             </p>
+           )}
++          {rotate && value.length > 0 && (
++            <div className="grid gap-1 rounded-lg border border-dashed p-2.5">
++              <span className="font-medium text-xs">{t("Worker slot → profile")}</span>
++              <div className="flex flex-wrap gap-1.5">
++                {Array.from({ length: Math.max(workers, 1) }, (_, i) => {
++                  const id = value[i % value.length];
++                  return (
++                    <Badge key={i} variant="secondary" className="font-mono text-xs">
++                      {`work#${i + 1} → ${profilesByID.get(id)?.name ?? `#${id}`}`}
++                    </Badge>
++                  );
++                })}
++              </div>
++              {workers > value.length && (
++                <p className="text-muted-foreground text-xs">
++                  {t(
++                    "Slots beyond the chain length wrap around, so several workers share a profile. Raise the chain length to spread across more providers.",
++                  )}
++                </p>
++              )}
++            </div>
++          )}
+         </div>
+       )}
+       <Combobox
+diff --git a/web/src/lib/mock/data.ts b/web/src/lib/mock/data.ts
+index 120533d..9adc1bd 100644
+--- a/web/src/lib/mock/data.ts
++++ b/web/src/lib/mock/data.ts
+@@ -3507,6 +3507,7 @@ export const settings: Settings = {
+   workers: 3,
+   llm_pool_enabled: true,
+   llm_pool_bind_fallback: false,
++  llm_round_robin: true,
+   noa_compaction: false,
+ };
+ 
+@@ -3515,6 +3516,7 @@ export const settings: Settings = {
+ export const llmPool: LLMPoolStatus = {
+   enabled: true,
+   bind_fallback: false,
++  round_robin: true,
+   chain: [
+     {
+       profile_id: "1",
+diff --git a/web/src/lib/types.ts b/web/src/lib/types.ts
+index 58ec1b3..baba450 100644
+--- a/web/src/lib/types.ts
++++ b/web/src/lib/types.ts
+@@ -1064,6 +1064,8 @@ export interface Settings {
+   llm_pool_enabled?: boolean; // false by default
+   // Whether agents/tasks bound to a specific profile also fall back to the pool chain on failure. Default false = binding is exclusive.
+   llm_pool_bind_fallback?: boolean;
++  // Rotate the whole chain instead of only within equal-priority groups, so every profile leads its share of requests. Needs llm_pool_enabled.
++  llm_round_robin?: boolean;
+   // Operation constraint injection scope (both on by default): splice the task's allow/deny constraints into the matching agent's system prompt.
+   constraints_inject_planner?: boolean;
+   constraints_inject_worker?: boolean;
+@@ -1262,6 +1264,7 @@ export interface LLMPoolMember {
+ export interface LLMPoolStatus {
+   enabled: boolean;
+   bind_fallback: boolean;
++  round_robin: boolean; // spread requests across the whole chain instead of only within equal-priority groups
+   chain: LLMPoolMember[];
+ }
+ 

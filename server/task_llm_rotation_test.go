@@ -199,6 +199,47 @@ func TestRotationConcurrentDispatchAndUpdates(t *testing.T) {
 	wg.Wait()
 }
 
+// A pool slot keeps one profile for its whole life: slot N → chain[(N-1)%len].
+// Retiring a slot frees its profile for the next slot started at that ordinal.
+func TestProfileForSlotIsStablePerOrdinal(t *testing.T) {
+	tk := &Task{LLMProfileIDs: []int64{10, 20, 30}, LLMRotate: true}
+	for _, tc := range []struct {
+		ordinal int
+		want    int64
+	}{{1, 10}, {2, 20}, {3, 30}, {4, 10}, {5, 20}} {
+		got, ok := tk.profileForSlot(tc.ordinal)
+		if !ok || got != tc.want {
+			t.Fatalf("slot %d: got=%d ok=%v want=%d", tc.ordinal, got, ok, tc.want)
+		}
+	}
+	// Repeated calls for the same slot never advance a counter.
+	for i := 0; i < 5; i++ {
+		if got, _ := tk.profileForSlot(2); got != 20 {
+			t.Fatalf("slot 2 drifted to %d", got)
+		}
+	}
+	if _, ok := tk.profileForSlot(0); ok {
+		t.Fatal("ordinal 0 must not pin")
+	}
+	if _, ok := (&Task{LLMProfileIDs: []int64{1}}).profileForSlot(1); ok {
+		t.Fatal("rotation off must not pin")
+	}
+	if _, ok := (&Task{LLMRotate: true}).profileForSlot(1); ok {
+		t.Fatal("empty chain must not pin")
+	}
+}
+
+func TestWorkerOrdinalParsesSlotLabels(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want int
+	}{{"work#1", 1}, {"work#12", 12}, {"work#0", 0}, {"work#", 0}, {"work#x", 0}, {"chat", 0}, {"", 0}} {
+		if got := workerOrdinal(tc.name); got != tc.want {
+			t.Fatalf("workerOrdinal(%q)=%d want=%d", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestNextRotatedProfileRoundRobin(t *testing.T) {
 	tk := &Task{LLMProfileIDs: []int64{3, 1, 2}, LLMRotate: true}
 	want := []int64{3, 1, 2, 3, 1}
