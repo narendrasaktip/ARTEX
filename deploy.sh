@@ -80,8 +80,24 @@ if [[ -e "$APP_DIR/.git" ]]; then
   fi
   echo "Updating existing checkout: $(git -C "$APP_DIR" rev-parse --short HEAD)"
   git -C "$APP_DIR" fetch origin
-  git -C "$APP_DIR" merge --ff-only origin/"$(git -C "$APP_DIR" rev-parse --abbrev-ref HEAD)" \
-    || { echo 'Could not fast-forward the checkout; commit or discard local changes first.' >&2; exit 1; }
+  # A copied or hand-edited tracked file (deploy.sh is the usual one) blocks
+  # --ff-only even when the incoming content is identical. Set the edits aside,
+  # update, then put them back; a conflicting restore is reported, not fatal.
+  stashed=0
+  if [[ -n "$(git -C "$APP_DIR" status --porcelain)" ]]; then
+    git -C "$APP_DIR" stash push --include-untracked -q -m deploy-autostash && stashed=1
+    echo 'Local changes set aside for the update.'
+  fi
+  if ! git -C "$APP_DIR" merge --ff-only origin/"$(git -C "$APP_DIR" rev-parse --abbrev-ref HEAD)"; then
+    ((stashed)) && git -C "$APP_DIR" stash pop || true
+    echo 'Could not fast-forward the checkout; commit or discard local changes first.' >&2
+    exit 1
+  fi
+  if ((stashed)); then
+    git -C "$APP_DIR" stash pop >/dev/null 2>&1 \
+      && echo 'Local changes restored.' \
+      || echo 'Local changes conflict with the update; they are still in "git stash list".' >&2
+  fi
 else
   [[ ! -e "$APP_DIR" ]] || { echo "$APP_DIR exists and is not a Git checkout; aborting." >&2; exit 1; }
   git clone "$REPO_URL" "$APP_DIR"

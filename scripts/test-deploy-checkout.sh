@@ -40,6 +40,17 @@ fi
 [[ $(git -C "$clone" rev-parse HEAD) == "$local" ]] || { echo 'local commit lost' >&2; exit 1; }
 echo 'diverged checkout checks passed'
 
+# A dirty tracked file must be set aside and restored, not block the update.
+git -C "$clone" reset -q --hard origin/main
+git -C "$tmp/src" -c user.email=t@t -c user.name=t commit -q --allow-empty -m four
+git -C "$tmp/src" push -q origin HEAD:main
+tip=$(git -C "$tmp/src" rev-parse HEAD)
+echo local-edit >> "$clone/deploy.sh"
+APP_DIR=$clone REPO_URL=$tmp/upstream.git bash -c "set -euo pipefail; $(cat "$tmp/step.sh")" >/dev/null
+[[ $(git -C "$clone" rev-parse HEAD) == "$tip" ]]
+grep -qx 'local-edit' "$clone/deploy.sh"
+echo 'dirty checkout checks passed'
+
 # The scope approval SQL must promote unapproved rows and allow an opt-out.
 sed -n '/^approve_task_scope() {$/,/^}$/p' "$root/deploy.sh" > "$tmp/scope.sh"
 grep -q 'approved_by_operator = TRUE' "$tmp/scope.sh"
