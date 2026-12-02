@@ -198,10 +198,7 @@ done
 # Fail here rather than in a live task: the worker prompt names these tools and
 # the skills wordlists, so a silent build regression must stop the deploy.
 docker run --rm --entrypoint sh artex-worker:local -c '
-  for b in curl nmap nuclei httpx subfinder katana ffuf dalfox sqlmap whatweb wapiti fierce
-           wafw00f hydra john socat masscan dirb proxychains4 sshpass gobuster
-           wfuzz sslscan testssl dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun
-           python3 jq; do
+  for b in curl nmap nuclei httpx subfinder katana ffuf dalfox sqlmap whatweb wapiti fierce wafw00f hydra john socat masscan dirb proxychains4 sshpass gobuster wfuzz sslscan testssl dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun python3 jq; do
     command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }
   done
   test -f /app/skills/api-recon/wordlists/api.txt' >/dev/null
