@@ -610,6 +610,14 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 			b.removeContainer(ctx, wid)
 			return nil, err
 		}
+		// Also attach the worker to the egress network so Docker's embedded DNS
+		// can reach a real upstream: a fully internal task network has no DNS
+		// route, so every tool dies on "DNS resolution failed". HTTP still goes
+		// through the egress proxy via *_PROXY; direct egress is only a fallback.
+		if err := b.connectNetwork(ctx, b.cfg.EgressNet, wid); err != nil {
+			b.removeContainer(ctx, wid)
+			return nil, err
+		}
 		tc.workerID = wid
 	}
 
