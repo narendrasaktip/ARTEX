@@ -523,12 +523,15 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 			"HostConfig": map[string]any{
 				"ReadonlyRootfs": true,
 				"CapDrop":        []string{"ALL"},
-				"SecurityOpt":    []string{"no-new-privileges:true"},
-				"PidsLimit":      int64(128),
-				"Memory":         int64(256 << 20),
-				"NanoCpus":       int64(500_000_000),
-				"NetworkMode":    netName,
-				"Binds":          []string{b.hostAuditDir(ctx, taskID) + ":/audit:rw"},
+				// naabu/masscan need raw sockets for SYN scans; without it they
+				// fail with "operation not permitted" and look like a broken tool.
+				"CapAdd":      []string{"NET_RAW"},
+				"SecurityOpt": []string{"no-new-privileges:true"},
+				"PidsLimit":   int64(128),
+				"Memory":      int64(256 << 20),
+				"NanoCpus":    int64(500_000_000),
+				"NetworkMode": netName,
+				"Binds":       []string{b.hostAuditDir(ctx, taskID) + ":/audit:rw"},
 			},
 		}
 		pid, err := b.createContainer(ctx, proxyName, proxySpec)
@@ -579,10 +582,13 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 			"HostConfig": map[string]any{
 				"ReadonlyRootfs": true,
 				"CapDrop":        []string{"ALL"},
-				"SecurityOpt":    []string{"no-new-privileges:true"},
-				"PidsLimit":      int64(512),
-				"Memory":         int64(2 << 30),
-				"NanoCpus":       int64(2_000_000_000),
+				// naabu/masscan need raw sockets for SYN scans; without it they
+				// fail with "operation not permitted" and look like a broken tool.
+				"CapAdd":      []string{"NET_RAW"},
+				"SecurityOpt": []string{"no-new-privileges:true"},
+				"PidsLimit":   int64(512),
+				"Memory":      int64(2 << 30),
+				"NanoCpus":    int64(2_000_000_000),
 				"Tmpfs": map[string]string{
 					"/tmp":       "rw,noexec,nosuid,size=512m",
 					"/home/exec": fmt.Sprintf("rw,nosuid,size=128m,uid=%d,gid=%d,mode=0700", WorkerUID, WorkerGID),

@@ -13,4 +13,5 @@ grep -q 'worker image is missing' "$root/deploy.sh"
 grep -q 'for b in curl nmap nuclei' "$root/Dockerfile.worker"
 grep -q '/app/data/tasks' "$root/Dockerfile.worker"
 grep -q '/app/data/tasks/' "$root/sandbox/docker.go"
+grep -q 'NET_RAW' "$root/sandbox/docker.go"
 echo 'worker image checks passed'
