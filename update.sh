@@ -157,7 +157,12 @@ approve_task_scope(){
 DO $$
 BEGIN
   IF to_regclass('public.task_scope') IS NOT NULL THEN
-    UPDATE task_scope SET approved_by_operator = TRUE WHERE approved_by_operator = FALSE;
+    -- Live tasks only: a finished task's leftovers are not worth granting.
+    UPDATE task_scope ts SET approved_by_operator = TRUE
+    FROM tasks t
+    WHERE t.id = ts.task_id AND t.deleted_at IS NULL
+      AND t.status NOT IN ('done','failed','timeout')
+      AND ts.approved_by_operator = FALSE;
   END IF;
 END $$;
 SQL
