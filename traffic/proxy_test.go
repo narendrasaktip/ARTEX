@@ -35,12 +35,20 @@ func TestSetUpstreamProxyStoreClear(t *testing.T) {
 	if err := tr.SetUpstreamProxy("socks5://user:pass@10.0.0.1:1080"); err != nil {
 		t.Fatalf("SetUpstreamProxy: %v", err)
 	}
-	u := tr.upstream.Load()
+	pool := tr.upstream.Load()
+	u := pool.Next()
 	if u == nil || u.Scheme != "socks5" || u.Host != "10.0.0.1:1080" {
 		t.Fatalf("stored upstream = %v, want socks5://10.0.0.1:1080", u)
 	}
 	if pw, _ := u.User.Password(); u.User.Username() != "user" || pw != "pass" {
 		t.Fatalf("stored upstream lost credentials: %v", u)
+	}
+	// A comma-separated list becomes a rotation pool.
+	if err := tr.SetUpstreamProxy("http://a:1,http://b:2"); err != nil {
+		t.Fatalf("SetUpstreamProxy(pool): %v", err)
+	}
+	if n := tr.upstream.Load().Len(); n != 2 {
+		t.Fatalf("pool size = %d, want 2", n)
 	}
 	// Empty clears back to direct.
 	if err := tr.SetUpstreamProxy("  "); err != nil {

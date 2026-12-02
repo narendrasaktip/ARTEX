@@ -22,6 +22,7 @@ import (
 	pgdb "github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/egress"
 	"github.com/Autumn-27/artex/enrich"
+	"github.com/Autumn-27/artex/outbound"
 	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/artex/traffic"
@@ -977,6 +978,12 @@ func (m *Manager) ProxyAddr() string {
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	// A comma-separated pool cannot be expressed in a single env value a tool
+	// understands, so the capture-off path gets the first entry; the MITM and the
+	// sandbox egress proxy still rotate over the whole pool.
+	if first, _, ok := strings.Cut(m.globalProxy, ","); ok {
+		return strings.TrimSpace(first)
+	}
 	return m.globalProxy
 }
 
@@ -1026,6 +1033,12 @@ func (m *Manager) ProxyCACert() string {
 func (m *Manager) GlobalProxy() string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	// A comma-separated pool cannot be expressed in a single env value a tool
+	// understands, so the capture-off path gets the first entry; the MITM and the
+	// sandbox egress proxy still rotate over the whole pool.
+	if first, _, ok := strings.Cut(m.globalProxy, ","); ok {
+		return strings.TrimSpace(first)
+	}
 	return m.globalProxy
 }
 
@@ -1036,7 +1049,8 @@ func (m *Manager) GlobalProxy() string {
 func (m *Manager) SetGlobalProxy(raw string) error {
 	raw = strings.TrimSpace(raw)
 	if raw != "" {
-		if _, err := traffic.ValidateProxyURL(raw); err != nil {
+		// One URL or a comma-separated rotation pool.
+		if _, err := outbound.Parse(raw); err != nil {
 			return err
 		}
 	}

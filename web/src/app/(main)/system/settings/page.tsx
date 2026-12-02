@@ -409,6 +409,12 @@ export default function SystemSettingsPage() {
                   "<b>Note</b>: with <b>capture off</b>, socks5 relies on each CLI tool honoring <code>ALL_PROXY</code> (curl works; some tools may ignore it). If you mainly use socks5, enable traffic capture — on that path the MITM does the dialing itself, invisible to tools and reliably effective.",
                 ),
               )}
+              <br />
+              {rich(
+                t(
+                  "<b>Rotation</b>: a comma-separated list rotates one entry per 120 s (a failed entry is skipped for 60 s), so a target that bans this IP is reached from the next. Only the first entry is injected on the capture-off bash path; the MITM and the sandbox egress proxy rotate over the whole list.",
+                ),
+              )}
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-2">

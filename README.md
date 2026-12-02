@@ -674,6 +674,17 @@ nothing launched from Bash is paced. The low-and-slow prompt block supplies the 
 every case.
 The **Target noise** card in System settings sets the profile at runtime (no restart) and shows the
 per-host counters; once saved, that setting takes precedence over `ARTEX_NOISE_PROFILE`.
+**Source-IP rotation (optional)**: the global proxy setting accepts a comma-separated upstream pool
+(`http://`, `https://`, `socks5://`, credentials allowed per entry) and rotates over it — one
+entry stays sticky for 120 s (`ARTEX_EGRESS_ROTATE_SECONDS`), a failed entry is skipped for 60 s,
+and the next entry is used. The recording MITM, WebFetch, custom HTTP tools, enrich and the
+per-task sandbox egress proxy all use the pool, so a target that bans the VPS IP is reached from a
+different one. `ARTEX_EGRESS_UPSTREAMS` is the same pool for the sandbox egress only (set in
+`.env`; the runner passes it to the per-task proxy). Fingerprint limits: the proxy does not
+terminate TLS, so a tunneled HTTPS request keeps the tool's own TLS/HTTP fingerprint. Only plain
+HTTP gets the normalized `ARTEX_EGRESS_USER_AGENT` / `Accept-Language`. For WAFs that pin the
+fingerprint rather than the IP, use the real Chromium browser (Playwright MCP) — ARTEX already
+returns "use browser tooling" guidance on a detected bot checkpoint instead of raw retries.
 
 **DNS enrichment egress (own boundary)**: the async enrichment engine queries DNS directly, not
 through the recording proxy, so a configured HTTP proxy neither carries nor hides those lookups.

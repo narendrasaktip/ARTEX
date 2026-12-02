@@ -32,6 +32,9 @@ type DockerConfig struct {
 	HostAuditRoot     string // host path used in Docker bind mounts for AuditRoot
 	TaskNetPrefix     string // default artex-task-
 	EgressNet         string // default egress-net
+	EgressUpstreams   string // comma-separated upstream proxy pool (rotation); empty = direct
+	EgressRotateSecs  int    // sticky seconds per upstream, default 120
+	EgressUserAgent   string // browser-shaped UA for plain HTTP; empty = tool default
 }
 
 type taskContainers struct {
@@ -504,17 +507,31 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 	// Recreate proxy if missing or scope changed.
 	if tc.proxyID == "" || tc.scopeHash != sh {
 		b.removeContainer(ctx, proxyName)
+		// Upstream pool env (rotation). Empty = direct egress.
+		proxyEnv := []string{
+			"ARTEX_TASK_ID=" + taskID,
+			"ARTEX_SCOPE_DOMAINS=" + strings.Join(scopeDomains, ","),
+			"ARTEX_SCOPE_CIDRS=" + strings.Join(scopeCIDRs, ","),
+			fmt.Sprintf("ARTEX_PROXY_PORT=%d", DefaultProxyPort),
+			fmt.Sprintf("ARTEX_SOCKS_PORT=%d", DefaultSocksPort),
+			"ARTEX_EGRESS_LOG_PATH=/audit/egress.jsonl",
+		}
+		if b.cfg.EgressUserAgent != "" {
+			proxyEnv = append(proxyEnv, "ARTEX_EGRESS_USER_AGENT="+b.cfg.EgressUserAgent)
+		}
+		if b.cfg.EgressUpstreams != "" {
+			rotate := b.cfg.EgressRotateSecs
+			if rotate <= 0 {
+				rotate = 120
+			}
+			proxyEnv = append(proxyEnv,
+				"ARTEX_EGRESS_UPSTREAMS="+b.cfg.EgressUpstreams,
+				fmt.Sprintf("ARTEX_EGRESS_ROTATE_SECONDS=%d", rotate))
+		}
 		proxySpec := map[string]any{
 			"Image": b.cfg.ProxyImage,
 			"User":  fmt.Sprintf("%d:%d", WorkerUID, WorkerGID),
-			"Env": []string{
-				"ARTEX_TASK_ID=" + taskID,
-				"ARTEX_SCOPE_DOMAINS=" + strings.Join(scopeDomains, ","),
-				"ARTEX_SCOPE_CIDRS=" + strings.Join(scopeCIDRs, ","),
-				fmt.Sprintf("ARTEX_PROXY_PORT=%d", DefaultProxyPort),
-				fmt.Sprintf("ARTEX_SOCKS_PORT=%d", DefaultSocksPort),
-				"ARTEX_EGRESS_LOG_PATH=/audit/egress.jsonl",
-			},
+			"Env":   proxyEnv,
 			"Labels": map[string]string{
 				LabelTask:      taskID,
 				LabelComponent: ComponentProxy,

@@ -14,12 +14,20 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Autumn-27/artex/outbound"
 )
 
 // EgressProxy serves both an HTTP/HTTPS CONNECT proxy and a SOCKS5 TCP proxy
 // backed by the same EgressPolicy (allowlist + DNS pinning + JSONL audit log).
 type EgressProxy struct {
-	Policy     *EgressPolicy
+	Policy    *EgressPolicy
+	Upstreams *outbound.Pool
+	// UserAgent, when set, replaces the User-Agent on plain-HTTP proxy
+	// requests and adds a stable Accept-Language so repeated hits share one
+	// browser-shaped header set. HTTPS CONNECT is opaque, so only the tool's
+	// own TLS/HTTP stack applies there.
+	UserAgent  string
 	httpServer *http.Server
 	httpLn     net.Listener
 	socksLn    net.Listener
@@ -36,6 +44,17 @@ func NewEgressProxy(policy *EgressPolicy) *EgressProxy {
 }
 
 // ServeHTTP handles both HTTP CONNECT tunnels and plain HTTP proxy requests.
+// SetUpstreams routes every dial through the rotating upstream pool. Call
+// before serving. Nil keeps direct dialing.
+func (p *EgressProxy) SetUpstreams(pool *outbound.Pool) {
+	p.Upstreams = pool
+	if pool == nil {
+		p.Policy.Dialer = nil
+		return
+	}
+	p.Policy.Dialer = pool.Dial
+}
+
 func (p *EgressProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodConnect {
 		p.handleConnect(w, r)
@@ -112,6 +131,12 @@ func (p *EgressProxy) handlePlainHTTP(w http.ResponseWriter, r *http.Request) {
 	outReq.RequestURI = ""
 	outReq.Header.Del("Proxy-Connection")
 	outReq.Header.Del("Proxy-Authorization")
+	if p.UserAgent != "" {
+		outReq.Header.Set("User-Agent", p.UserAgent)
+	}
+	if outReq.Header.Get("Accept-Language") == "" {
+		outReq.Header.Set("Accept-Language", "en-US,en;q=0.9")
+	}
 
 	tr := &http.Transport{
 		DialContext: func(context.Context, string, string) (net.Conn, error) {

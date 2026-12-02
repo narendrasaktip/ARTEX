@@ -9,7 +9,9 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
+	"github.com/Autumn-27/artex/outbound"
 	"github.com/Autumn-27/artex/sandbox"
 )
 
@@ -41,6 +43,16 @@ func main() {
 		log.Fatalf("[egress-proxy] invalid scope policy: %v", err)
 	}
 	proxy := sandbox.NewEgressProxy(policy)
+	proxy.UserAgent = strings.TrimSpace(os.Getenv("ARTEX_EGRESS_USER_AGENT"))
+	if raw := strings.TrimSpace(os.Getenv("ARTEX_EGRESS_UPSTREAMS")); raw != "" {
+		ttl := envInt("ARTEX_EGRESS_ROTATE_SECONDS", 120)
+		pool, perr := outbound.New(raw, time.Duration(ttl)*time.Second)
+		if perr != nil {
+			log.Fatalf("[egress-proxy] invalid ARTEX_EGRESS_UPSTREAMS: %v", perr)
+		}
+		proxy.SetUpstreams(pool)
+		log.Printf("[egress-proxy] rotating across %d upstream proxies (sticky %ds)", pool.Len(), ttl)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
