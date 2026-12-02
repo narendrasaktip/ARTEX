@@ -71,3 +71,29 @@ func TestBbotSkillIngestionTreatsEventsAsUntrusted(t *testing.T) {
 		}
 	}
 }
+
+// Every shipped skill must keep the worker and pentest checklists appended: the
+// worker prompt points at skills, and a skill without them loses the discipline
+// the rest of the pack relies on.
+func TestShippedSkillsCarryChecklists(t *testing.T) {
+	dir := filepath.Join("..", "skills")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Skipf("no shipped skills dir: %v", err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, e.Name(), "SKILL.md"))
+		if err != nil {
+			t.Errorf("skill %s: %v", e.Name(), err)
+			continue
+		}
+		for _, want := range []string{"## Worker checklist", "## Penetration testing checklist"} {
+			if !strings.Contains(string(raw), want) {
+				t.Errorf("skill %s is missing %q", e.Name(), want)
+			}
+		}
+	}
+}

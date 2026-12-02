@@ -37,3 +37,25 @@ Rules:
 - If a call fails with `capability_unavailable`, read the message: it usually lists the exact candidate provider ids or the remediation to apply.
 - rea reads files only; it never executes the target.
 - rea cannot see container-only paths; do not try to open files outside the shared data mount.
+
+---
+## Worker checklist (every run)
+
+- Restate the intent in one line and do only that; no opportunistic detours.
+- One command per hypothesis; write raw output into the task directory before summarising it.
+- Record each candidate as a fact with its evidence: path, method, status, response size, captured file.
+- Stop on the first environmental failure (missing tool, blocked egress, TLS/proxy) and hand off with one copy-pastable command.
+- Respect pacing: 2 req/s per host, one request in flight, unless the scan format needs more.
+- Before finishing: list what was tested, what was skipped, and why.
+- Never claim a result you did not observe; quote the raw line.
+
+## Penetration testing checklist
+
+- Recon before action: technology, headers, robots/sitemap, JS bundles, API roots.
+- Map the auth surface: login, registration, reset, session, admin, API tokens.
+- Authorisation: IDOR/BOLA, role escalation, tenant separation, method override.
+- Input handling: SQLi, NoSQLi, command injection, SSTI, XSS, traversal, mass assignment, schema-validation gaps.
+- Sessions and tokens: fixation, cookie flags, JWT alg/none/weak key, leakage in URLs, Referer and logs.
+- Server config: debug endpoints, default credentials, exposed backups and VCS, permissive CORS, verbose errors, Host-header handling.
+- Prove impact end to end; a suspected pattern is not a finding until the request and response show the outcome.
+- Record negative results too: "not vulnerable" with the tested payload is coverage.

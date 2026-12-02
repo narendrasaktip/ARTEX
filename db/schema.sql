@@ -822,7 +822,7 @@ CREATE TABLE IF NOT EXISTS agents (
     llm_profile_id    BIGINT REFERENCES llm_profiles(id) ON DELETE SET NULL,
     current_prompt_id BIGINT,
     max_turns         INTEGER NOT NULL DEFAULT 0,
-    run_seconds       INTEGER NOT NULL DEFAULT 1200,
+    run_seconds       INTEGER NOT NULL DEFAULT 3600,
     web_search        BOOLEAN NOT NULL DEFAULT false,
     interactive_shell BOOLEAN NOT NULL DEFAULT false,
     wrapup_prompt     TEXT NOT NULL DEFAULT '',
@@ -844,8 +844,8 @@ ALTER TABLE agents ADD COLUMN IF NOT EXISTS trigger_max_parallel INTEGER NOT NUL
 -- per-agent LLM binding (agent-level default model): the column has been in the CREATE above since the first version;
 -- this ALTER is only a fallback for very old databases (idempotent).
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS llm_profile_id BIGINT REFERENCES llm_profiles(id) ON DELETE SET NULL;
--- run_seconds per-run wall-clock default 600→1200: only the column default changes (affects future inserts); existing rows untouched.
-ALTER TABLE agents ALTER COLUMN run_seconds SET DEFAULT 1200;
+-- run_seconds per-run wall-clock default 600→1200→3600: the column default only affects future inserts; migration 0028 raises rows still on 1200.
+ALTER TABLE agents ALTER COLUMN run_seconds SET DEFAULT 3600;
 CREATE INDEX IF NOT EXISTS idx_agents_llm_profile ON agents(llm_profile_id) WHERE llm_profile_id IS NOT NULL;
 DROP TRIGGER IF EXISTS trg_agents_upd ON agents;
 CREATE TRIGGER trg_agents_upd BEFORE UPDATE ON agents
