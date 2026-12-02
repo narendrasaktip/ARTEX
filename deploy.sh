@@ -207,7 +207,7 @@ repair_forked_migrations
 # request. Approve the known rows once per deploy; the operator can still revoke
 # any row in the task overview. APPROVE_TASK_SCOPE=0 keeps the strict behaviour.
 approve_task_scope() {
-  ((APPROVE_TASK_SCOPE)) || return 0
+  [[ ${APPROVE_TASK_SCOPE:-1} == 0 ]] && return 0
   docker compose exec -T postgres sh -c 'psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
 DO $$
 BEGIN
@@ -218,7 +218,6 @@ END $$;
 SQL
 }
 APPROVE_TASK_SCOPE=${APPROVE_TASK_SCOPE:-1}
-approve_task_scope
 
 deploy_started=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
 docker compose up -d
@@ -229,6 +228,8 @@ for _ in {1..30}; do
       systemctl enable --now caddy
       systemctl reload caddy
     fi
+    # Runs after the server migrated, so the column is guaranteed to exist.
+    approve_task_scope || echo 'Scope approval skipped; approve it in the task overview.' >&2
     echo
     if ((IP_MODE)); then
       echo "ARTEX ready: http://<VPS_PUBLIC_IP>:8787/"

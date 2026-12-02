@@ -152,7 +152,7 @@ SQL
 # sandbox allowlist. Approve the known rows once per update; APPROVE_TASK_SCOPE=0
 # keeps the strict operator-only behaviour.
 approve_task_scope(){
-  (( ${APPROVE_TASK_SCOPE:-1} )) || return 0
+  [[ ${APPROVE_TASK_SCOPE:-1} == 0 ]] && return 0
   "${COMPOSE_CMD[@]}" exec -T postgres sh -c 'psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
 DO $$
 BEGIN
@@ -183,9 +183,14 @@ update_docker(){
   "${COMPOSE_CMD[@]}" build artex artex-runner
   "${COMPOSE_CMD[@]}" --profile build-only build artex-worker artex-egress-proxy
   repair_forked_migrations
-  approve_task_scope
   info "Recreating artex and artex-runner (schema migrates automatically on restart)…"
   "${COMPOSE_CMD[@]}" up -d artex
+  for _ in {1..30}; do
+    curl --fail --silent http://127.0.0.1:8787/api/health >/dev/null 2>&1 && break
+    sleep 2
+  done
+  # Runs after the server migrated, so approved_by_operator exists.
+  approve_task_scope || warn "scope approval skipped; approve it in the task overview"
   ok "Update complete → http://localhost:8787"
   info "View logs: ${COMPOSE_CMD[*]} logs -f artex"
   info "Clean up old images (optional): docker image prune -f"
