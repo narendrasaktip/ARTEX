@@ -122,6 +122,9 @@ CREATE TABLE IF NOT EXISTS company_scope (
     value      TEXT,
     raw        TEXT NOT NULL,
     reason     TEXT,
+    -- true only for operator-entered rules; only those reach task_scope_egress
+    -- (migration 0025 adds it on existing installations).
+    approved_by_operator BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT uq_sv2_domain UNIQUE (company_id, domain),
     CONSTRAINT uq_sv2_net    UNIQUE (company_id, net),
@@ -792,6 +795,19 @@ CREATE INDEX IF NOT EXISTS idx_ts_domain  ON task_scope(domain) WHERE kind IN ('
 CREATE INDEX IF NOT EXISTS idx_ts_net     ON task_scope USING GIST(net inet_ops) WHERE kind IN ('ip','cidr');
 CREATE INDEX IF NOT EXISTS idx_ts_company ON task_scope(company_id) WHERE kind = 'company';
 
+-- Egress materialized from an operator-approved company grant. The sandbox
+-- proxy reads this table, not live company inventory, so writes the planner can
+-- make later (add_company_scope, attributed assets) cannot widen an approval.
+CREATE TABLE IF NOT EXISTS task_scope_egress (
+    task_id    BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL CHECK (kind IN ('domain','cidr')),
+    value      TEXT NOT NULL,
+    company_id BIGINT REFERENCES companies(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (task_id, kind, value)
+);
+CREATE INDEX IF NOT EXISTS idx_task_scope_egress_company ON task_scope_egress(company_id);
+
 -- =====================================================================
 -- E. Agents / prompt templates / variable catalog
 -- =====================================================================
@@ -1358,8 +1374,9 @@ ALTER TABLE side_question_requests ADD COLUMN IF NOT EXISTS context_info JSONB N
 -- Independent from §K command interception (intercept_rules): intercept_rules matches tool names/input text,
 -- while this table matches "target assets" — exact/fuzzy domains, IPs, URLs, and CIDR ranges.
 -- Rules only; the concrete match/intercept logic is implemented elsewhere.
--- Seven kinds:
+-- Eight kinds:
 --   exact_domain / exact_ip / exact_url  —— exact match
+--   domain_suffix                        —— a domain and its subdomains (label boundary)
 --   fuzzy_domain / fuzzy_ip / fuzzy_url  —— fuzzy match
 --   cidr                                 —— CIDR range
 -- =====================================================================
@@ -1367,7 +1384,7 @@ CREATE TABLE IF NOT EXISTS asset_intercept_rules (
     id          BIGSERIAL PRIMARY KEY,
     enabled     BOOLEAN NOT NULL DEFAULT true,
     kind        TEXT NOT NULL CHECK (kind IN (
-                    'exact_domain', 'exact_ip', 'exact_url',
+                    'exact_domain', 'exact_ip', 'exact_url', 'domain_suffix',
                     'fuzzy_domain', 'fuzzy_ip', 'fuzzy_url',
                     'cidr')),
     pattern     TEXT NOT NULL,
@@ -1396,7 +1413,7 @@ CREATE TABLE IF NOT EXISTS task_intercept_rules (
     enabled     BOOLEAN NOT NULL DEFAULT true,
     action      TEXT NOT NULL DEFAULT 'block' CHECK (action IN ('block','allow')),
     kind        TEXT NOT NULL CHECK (kind IN (
-                    'exact_domain', 'exact_ip', 'exact_url',
+                    'exact_domain', 'exact_ip', 'exact_url', 'domain_suffix',
                     'fuzzy_domain', 'fuzzy_ip', 'fuzzy_url',
                     'cidr')),
     pattern     TEXT NOT NULL,

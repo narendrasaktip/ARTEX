@@ -40,6 +40,23 @@ type taskContainers struct {
 	proxyID   string
 	netName   string
 	scopeHash string
+	// cleanupMu serializes creation, recovery on exec, and cleanup for this task.
+	// Commands may execute concurrently, but lifecycle changes share this lock.
+	cleanupMu sync.Mutex
+}
+
+// cleanupTimeout bounds Docker calls that must still complete after the
+// caller's request context is gone (a paused or deleted task). Cleanup never
+// inherits cancellation: a cancelled request must not turn into a silent no-op
+// while a worker or proxy keeps running.
+const cleanupTimeout = 30 * time.Second
+
+// cleanupContext detaches from ctx cancellation and applies a fresh bound.
+func cleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 }
 
 // DockerBackend implements Backend using Docker Engine's Unix socket REST API.
@@ -252,21 +269,47 @@ func (b *DockerBackend) connectNetwork(ctx context.Context, netName, containerID
 	return nil
 }
 
-func (b *DockerBackend) removeNetwork(ctx context.Context, name string) {
-	resp, err := b.dockerDo(ctx, http.MethodDelete, "/networks/"+url.PathEscape(name), nil)
-	if err == nil {
-		resp.Body.Close()
+// removeNetwork deletes one task network. A 404 proves the network is already
+// absent and therefore counts as success; every transport or non-2xx failure is
+// returned so cleanup cannot report success while the network survives.
+func (b *DockerBackend) removeNetwork(ctx context.Context, name string) error {
+	if name == "" {
+		return nil
 	}
+	resp, err := b.dockerDo(ctx, http.MethodDelete, "/networks/"+url.PathEscape(name), nil)
+	if err != nil {
+		return fmt.Errorf("remove network %s: %w", name, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	if resp.StatusCode >= 300 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("remove network %s: HTTP %d: %s", name, resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	return nil
 }
 
-func (b *DockerBackend) removeContainer(ctx context.Context, idOrName string) {
+// removeContainer force-deletes one container. As with removeNetwork, 404 means
+// the container is proven absent, and every other failure is reported.
+func (b *DockerBackend) removeContainer(ctx context.Context, idOrName string) error {
 	if idOrName == "" {
-		return
+		return nil
 	}
 	resp, err := b.dockerDo(ctx, http.MethodDelete, "/containers/"+url.PathEscape(idOrName)+"?force=true&v=true", nil)
-	if err == nil {
-		resp.Body.Close()
+	if err != nil {
+		return fmt.Errorf("remove container %s: %w", idOrName, err)
 	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	if resp.StatusCode >= 300 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("remove container %s: HTTP %d: %s", idOrName, resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	return nil
 }
 
 func (b *DockerBackend) startContainer(ctx context.Context, id string) error {
@@ -398,14 +441,28 @@ func scopeFingerprint(domains, cidrs []string) string {
 func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDomains, scopeCIDRs []string) (*taskContainers, error) {
 	b.mu.Lock()
 	tc := b.tasks[taskID]
+	if tc == nil {
+		tc = &taskContainers{taskID: taskID, netName: b.cfg.TaskNetPrefix + taskID}
+		b.tasks[taskID] = tc
+	}
 	b.mu.Unlock()
+	tc.cleanupMu.Lock()
+	defer tc.cleanupMu.Unlock()
+	// Delete may have completed while this request waited for the lifecycle lock.
+	b.mu.Lock()
+	current := b.tasks[taskID] == tc
+	b.mu.Unlock()
+	if !current {
+		return nil, fmt.Errorf("%w: task %s was deleted", ErrNotFound, taskID)
+	}
 
 	netName := b.cfg.TaskNetPrefix + taskID
+	tc.netName = netName
 	proxyName := "artex-egress-" + taskID
 	workerName := "artex-worker-" + taskID
 	sh := scopeFingerprint(scopeDomains, scopeCIDRs)
 
-	if tc != nil && tc.scopeHash == sh {
+	if tc.scopeHash == sh {
 		proxyOK := tc.proxyID != "" && b.startContainer(ctx, tc.proxyID) == nil
 		if !proxyOK && tc.proxyID != "" {
 			b.removeContainer(ctx, tc.proxyID)
@@ -445,7 +502,7 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 	}
 
 	// Recreate proxy if missing or scope changed.
-	if tc == nil || tc.proxyID == "" || tc.scopeHash != sh {
+	if tc.proxyID == "" || tc.scopeHash != sh {
 		b.removeContainer(ctx, proxyName)
 		proxySpec := map[string]any{
 			"Image": b.cfg.ProxyImage,
@@ -485,9 +542,6 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 		if err := b.startContainer(ctx, pid); err != nil {
 			b.removeContainer(ctx, pid)
 			return nil, err
-		}
-		if tc == nil {
-			tc = &taskContainers{taskID: taskID, netName: netName}
 		}
 		tc.proxyID = pid
 		tc.scopeHash = sh
@@ -548,9 +602,6 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 		tc.workerID = wid
 	}
 
-	b.mu.Lock()
-	b.tasks[taskID] = tc
-	b.mu.Unlock()
 	return tc, nil
 }
 
@@ -561,6 +612,12 @@ func (b *DockerBackend) Exec(ctx context.Context, taskID string, req ExecRequest
 	tc, err := b.ensureTask(ctx, taskID, req.ScopeDomains, req.ScopeCIDRs)
 	if err != nil {
 		return ExecResponse{}, err
+	}
+	tc.cleanupMu.Lock()
+	workerID := tc.workerID
+	tc.cleanupMu.Unlock()
+	if workerID == "" {
+		return ExecResponse{}, fmt.Errorf("%w: task %s worker was removed", ErrNotFound, taskID)
 	}
 
 	// Wrap argv with artex-exec-wrap so every exec gets its own process group,
@@ -580,7 +637,7 @@ func (b *DockerBackend) Exec(ctx context.Context, taskID string, req ExecRequest
 	}
 	sort.Strings(envList)
 
-	createResp, err := b.dockerDo(ctx, http.MethodPost, "/containers/"+url.PathEscape(tc.workerID)+"/exec", map[string]any{
+	createResp, err := b.dockerDo(ctx, http.MethodPost, "/containers/"+url.PathEscape(workerID)+"/exec", map[string]any{
 		"AttachStdout": true,
 		"AttachStderr": true,
 		"Tty":          false,
@@ -613,28 +670,44 @@ func (b *DockerBackend) Exec(ctx context.Context, taskID string, req ExecRequest
 		"Tty":    false,
 	})
 	if err != nil {
-		if ctx.Err() != nil {
-			_ = b.Kill(context.Background(), taskID)
-		}
-		return ExecResponse{}, err
+		return ExecResponse{}, errors.Join(err, b.removeExecWorker(ctx, tc, workerID))
 	}
 	defer startResp.Body.Close()
-
-	stdout, stderr, truncated, _ := demuxDockerStream(startResp.Body, MaxOutputBytes)
-
-	inspectResp, err := b.dockerDo(context.Background(), http.MethodGet, "/exec/"+url.PathEscape(created.ID)+"/json", nil)
-	exitCode := -1
-	if err == nil {
-		defer inspectResp.Body.Close()
-		var ins struct {
-			ExitCode int `json:"ExitCode"`
-		}
-		if json.NewDecoder(inspectResp.Body).Decode(&ins) == nil {
-			exitCode = ins.ExitCode
-		}
+	if startResp.StatusCode >= 300 {
+		return ExecResponse{}, errors.Join(fmt.Errorf("start exec: HTTP %d", startResp.StatusCode), b.removeExecWorker(ctx, tc, workerID))
 	}
 
+	stdout, stderr, truncated, streamErr := demuxDockerStream(startResp.Body, MaxOutputBytes)
+	if err := errors.Join(streamErr, execCtx.Err()); err != nil {
+		return ExecResponse{}, errors.Join(err, b.removeExecWorker(ctx, tc, workerID))
+	}
+
+	ic, cancelInspect := cleanupContext(ctx)
+	defer cancelInspect()
+	inspectResp, err := b.dockerDo(ic, http.MethodGet, "/exec/"+url.PathEscape(created.ID)+"/json", nil)
+	if err != nil {
+		return ExecResponse{}, errors.Join(err, b.removeExecWorker(ctx, tc, workerID))
+	}
+	defer inspectResp.Body.Close()
+	var ins struct {
+		ExitCode *int  `json:"ExitCode"`
+		Running  *bool `json:"Running"`
+	}
+	decodeErr := json.NewDecoder(inspectResp.Body).Decode(&ins)
+	completed := ins.ExitCode != nil && ins.Running != nil && !*ins.Running
+	if decodeErr != nil || inspectResp.StatusCode != http.StatusOK || !completed {
+		return ExecResponse{}, errors.Join(fmt.Errorf("cannot prove exec completed (HTTP %d): %v", inspectResp.StatusCode, decodeErr), b.removeExecWorker(ctx, tc, workerID))
+	}
+
+	exitCode := *ins.ExitCode
 	timedOut := exitCode == 124
+	if timedOut || ctx.Err() != nil {
+		// Process-group timeout cannot kill setsid/double-fork descendants.
+		// Destroy the captured container, including its PID namespace and cgroup.
+		if err := b.removeExecWorker(ctx, tc, workerID); err != nil {
+			return ExecResponse{}, err
+		}
+	}
 	return ExecResponse{
 		ExitCode:   exitCode,
 		Stdout:     stdout,
@@ -645,33 +718,84 @@ func (b *DockerBackend) Exec(ctx context.Context, taskID string, req ExecRequest
 	}, nil
 }
 
+// removeExecWorker removes the exact container that ran this exec. A timeout
+// also terminates sibling execs in that task, while preserving /workspace.
+// Never remove a replacement worker, or forget a failed cleanup.
+func (b *DockerBackend) removeExecWorker(ctx context.Context, tc *taskContainers, workerID string) error {
+	tc.cleanupMu.Lock()
+	defer tc.cleanupMu.Unlock()
+	cctx, cancel := cleanupContext(ctx)
+	defer cancel()
+	if err := b.removeContainer(cctx, workerID); err != nil {
+		return fmt.Errorf("exec cleanup for task %s: %w", tc.taskID, err)
+	}
+	b.clearWorkerID(tc, workerID)
+	return nil
+}
+
 // Kill terminates EVERY uid-10001 process inside the task's worker container
 // (excluding PID 1) by running a root exec scanning /proc directly — never
 // trusting any agent-writable state. If root exec fails or reports surviving
 // processes, Kill falls back to force-removing the worker container so no
 // process can ever survive Pause/Stop (preserving /workspace for the next exec).
+// The worker ID is cleared only once the container is proven stopped or absent;
+// a cleanup that cannot be proven returns an error so the caller can retry.
 func (b *DockerBackend) Kill(ctx context.Context, taskID string) error {
 	b.mu.Lock()
 	tc := b.tasks[taskID]
 	b.mu.Unlock()
-	if tc == nil || tc.workerID == "" {
+	if tc == nil {
 		return fmt.Errorf("%w: task %s", ErrNotFound, taskID)
 	}
-	workerID := tc.workerID
 
-	if err := b.killWorkerByProcScan(ctx, workerID); err != nil {
-		// Fail closed: force-remove the worker container (kernel destroys the
-		// entire PID namespace & cgroup) while keeping /workspace and the task
-		// network/proxy intact so the next exec recreates a clean worker.
-		log.Printf("[runner] /proc uid kill for task %s failed (%v); force-removing worker container", taskID, err)
-		b.removeContainer(ctx, workerID)
-		b.mu.Lock()
-		if cur := b.tasks[taskID]; cur != nil && cur.workerID == workerID {
-			cur.workerID = ""
-		}
-		b.mu.Unlock()
+	tc.cleanupMu.Lock()
+	defer tc.cleanupMu.Unlock()
+	if tc.workerID == "" {
+		return fmt.Errorf("%w: task %s", ErrNotFound, taskID)
 	}
+	return b.killCaptured(ctx, tc)
+}
+
+// killCaptured runs the kill sequence for the worker recorded in tc. It must be
+// called with tc.cleanupMu held. tc.workerID is mutated under b.mu so a
+// concurrent ensureTask cannot resurrect a half-removed container.
+func (b *DockerBackend) killCaptured(ctx context.Context, tc *taskContainers) error {
+	workerID := tc.workerID
+	if workerID == "" {
+		return nil
+	}
+
+	err := b.killWorkerByProcScan(ctx, workerID)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, ErrNotFound) {
+		// The worker container is gone: nothing can survive it.
+		b.clearWorkerID(tc, workerID)
+		return nil
+	}
+
+	// Fail closed: force-remove the worker container (kernel destroys the
+	// entire PID namespace & cgroup) while keeping /workspace and the task
+	// network/proxy intact so the next exec recreates a clean worker.
+	log.Printf("[runner] /proc uid kill for task %s failed (%v); force-removing worker container", tc.taskID, err)
+	cctx, cancel := cleanupContext(ctx)
+	defer cancel()
+	if rerr := b.removeContainer(cctx, workerID); rerr != nil {
+		// Keep the ID: a retry must still be able to find and remove the worker,
+		// and a paused task must not look cleaned up while the container lives.
+		return fmt.Errorf("kill task %s: proc scan: %v; %w", tc.taskID, err, rerr)
+	}
+	b.clearWorkerID(tc, workerID)
 	return nil
+}
+
+func (b *DockerBackend) clearWorkerID(tc *taskContainers, workerID string) {
+	b.mu.Lock()
+	if cur := b.tasks[tc.taskID]; cur == tc && cur.workerID == workerID {
+		cur.workerID = ""
+	}
+	b.mu.Unlock()
 }
 
 func (b *DockerBackend) killWorkerByProcScan(ctx context.Context, workerID string) error {
@@ -730,19 +854,51 @@ func (b *DockerBackend) killWorkerByProcScan(ctx context.Context, workerID strin
 
 // Delete kills and removes the task's worker container, egress proxy container, and
 // per-task internal network, while preserving /app/data/tasks/<id> on disk.
+// The task stays in the in-memory map until every resource is proven stopped or
+// absent: a failed cleanup must remain visible and retryable instead of leaving
+// a worker or proxy running while the control plane forgets its identifiers.
 func (b *DockerBackend) Delete(ctx context.Context, taskID string) error {
 	b.mu.Lock()
 	tc := b.tasks[taskID]
-	delete(b.tasks, taskID)
 	b.mu.Unlock()
-
 	if tc == nil {
 		return fmt.Errorf("%w: task %s", ErrNotFound, taskID)
 	}
-	_ = b.Kill(ctx, taskID)
-	b.removeContainer(ctx, tc.workerID)
-	b.removeContainer(ctx, tc.proxyID)
-	b.removeNetwork(ctx, tc.netName)
+
+	tc.cleanupMu.Lock()
+	defer tc.cleanupMu.Unlock()
+
+	cctx, cancel := cleanupContext(ctx)
+	defer cancel()
+
+	// Removing the worker also stops its processes and detaches the network
+	// endpoint. A process scan alone leaves PID 1 and the endpoint alive.
+	workerID := tc.workerID
+	if err := b.removeContainer(cctx, workerID); err != nil {
+		return fmt.Errorf("delete task %s worker: %w", taskID, err)
+	}
+	b.clearWorkerID(tc, workerID)
+
+	var errs []error
+	if err := b.removeContainer(cctx, tc.proxyID); err != nil {
+		errs = append(errs, err)
+	} else {
+		tc.proxyID = ""
+	}
+	if err := b.removeNetwork(cctx, tc.netName); err != nil {
+		errs = append(errs, err)
+	} else {
+		tc.netName = ""
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("delete task %s: %w", taskID, errors.Join(errs...))
+	}
+
+	b.mu.Lock()
+	if b.tasks[taskID] == tc {
+		delete(b.tasks, taskID)
+	}
+	b.mu.Unlock()
 	return nil
 }
 
@@ -753,7 +909,7 @@ func demuxDockerStream(r io.Reader, maxBytes int) (stdout, stderr string, trunca
 	hdr := make([]byte, 8)
 	for {
 		if _, err := io.ReadFull(r, hdr); err != nil {
-			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			if errors.Is(err, io.EOF) {
 				break
 			}
 			return outBuf.String(), errBuf.String(), truncated, err
@@ -776,7 +932,7 @@ func demuxDockerStream(r io.Reader, maxBytes int) (stdout, stderr string, trunca
 				take = rem
 				truncated = true
 			}
-			if _, err := io.CopyN(dst, r, take); err != nil && !errors.Is(err, io.EOF) {
+			if _, err := io.CopyN(dst, r, take); err != nil {
 				return outBuf.String(), errBuf.String(), truncated, err
 			}
 			frameLen -= take
@@ -784,7 +940,7 @@ func demuxDockerStream(r io.Reader, maxBytes int) (stdout, stderr string, trunca
 			truncated = true
 		}
 		if frameLen > 0 {
-			if _, err := io.CopyN(io.Discard, r, frameLen); err != nil && !errors.Is(err, io.EOF) {
+			if _, err := io.CopyN(io.Discard, r, frameLen); err != nil {
 				return outBuf.String(), errBuf.String(), truncated, err
 			}
 		}

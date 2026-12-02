@@ -197,6 +197,15 @@ func (s *Server) pgTestCustomTool(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
 	tc := &actool.ToolContext{WorkingDir: s.m.dir} // run in the project dir, like a real call
+	// The agent hook never sees this call: the rules that guard a worker's
+	// command, script or request are evaluated here, on the text the endpoint is
+	// about to run, and a matched deny or ask refuses it.
+	if field, text := testToolRendered(req.Kind, req.Exec, params); field != "" {
+		if msg, blocked := s.gateTestTool(ctx, req.Key, field, text); blocked {
+			writeJSON(w, 200, map[string]any{"output": msg, "is_error": true})
+			return
+		}
+	}
 	var res actool.Result
 	switch req.Kind {
 	case "command":
@@ -213,6 +222,69 @@ func (s *Server) pgTestCustomTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"output": res.Flatten(), "is_error": res.IsError})
+}
+
+// testToolRendered returns the input field and the exact text the test endpoint
+// will run for an exec spec: the rendered command, the script's code, or the
+// rendered URL. The field matches the one the agent's tool input uses, so a
+// rule written against a tool_input key reads the same text here.
+func testToolRendered(kind string, execRaw json.RawMessage, params map[string]any) (field, text string) {
+	switch kind {
+	case "command":
+		var spec commandExec
+		_ = json.Unmarshal(execRaw, &spec)
+		return "command", renderTemplate(spec.Command, params, shellQuote)
+	case "script":
+		var spec scriptExec
+		_ = json.Unmarshal(execRaw, &spec)
+		return "code", spec.Code
+	case "http":
+		var spec httpExec
+		_ = json.Unmarshal(execRaw, &spec)
+		return "url", renderTemplate(spec.URL, params, identity)
+	}
+	return "", ""
+}
+
+// gateTestTool evaluates the intercept rules on what the test endpoint is about
+// to run, before it dispatches. The panel is an operator action, but the call
+// runs the same command, script or request a worker would: a deny or ask rule
+// that stops the worker must stop the test too, and the decision is written to
+// the intercept audit. The test has no conversation or task, so an ask opens a
+// background pending row (conv id 0), as a worker call does; without an
+// approval the call is refused.
+func (s *Server) gateTestTool(ctx context.Context, toolName, field, text string) (string, bool) {
+	if s.m == nil || s.m.interceptor == nil {
+		return "", false
+	}
+	if toolName == "" {
+		toolName = "test"
+	}
+	input, _ := json.Marshal(map[string]string{field: text})
+	ic := s.m.interceptor
+	ctx = intercept.WithCall(ctx, toolName, input)
+	// Built-in deny rules decide first, as on the agent path; the rest of the
+	// rule set follows. An unreadable store answers deny, and the call refuses.
+	dec, matched := ic.MatchBuiltin(toolName, input)
+	if !matched {
+		dec, matched = ic.Match(toolName, input)
+	}
+	if !matched {
+		return "", false
+	}
+	switch dec.Action {
+	case "deny":
+		ic.Log(ctx, intercept.ConvIDFromContext(ctx), dec, toolName, input, "denied")
+		return guard.BlockMessage(dec.Message), true
+	case "ask":
+		if !ic.HandleAsk(ctx, intercept.ConvIDFromContext(ctx), dec, toolName, input) {
+			return guard.BlockMessage("manual approval not granted (user rejected or approval timed out)"), true
+		}
+	case "allow":
+		// Record a rule-approved test call, as the agent path records a rule allow.
+		ic.Log(ctx, intercept.ConvIDFromContext(ctx), dec, toolName, input, "allowed")
+	}
+	return "", false
 }
 
 // ---------- Python interpreter (detect + persist + override) ----------
@@ -508,6 +580,13 @@ func (s *Server) runScriptTool(ctx context.Context, key string, execRaw json.Raw
 	if strings.TrimSpace(spec.Code) == "" {
 		return actool.Errorf("script code is empty"), nil
 	}
+	// The script's code can name a target (a URL or an IP literal in it); the hook
+	// read only the call's parameters. The target gate reads the script here, as
+	// the command tool's rendered command is read, and refuses a target the task
+	// has not approved before any of the script runs.
+	if res := intercept.GateRenderedCommand(ctx, key, spec.Code); res.Code != "" {
+		return actool.Errorf(guard.TargetBlockMessage(res)), nil
+	}
 	interp := s.pythonInterpreter()
 	if interp == "" {
 		return actool.Errorf("no python interpreter configured or detected (set it in system settings)"), nil
@@ -619,6 +698,18 @@ func (s *Server) runHTTPTool(ctx context.Context, key string, execRaw json.RawMe
 	if strings.TrimSpace(rawURL) == "" {
 		return actool.Errorf("http url is empty"), nil
 	}
+	// ARTEX_SANDBOX=required: the request leaves from the panel process, not from
+	// the task's worker container and its egress proxy. The task's egress policy,
+	// the one WebFetch enforces, applies here to the URL, to every redirect hop
+	// and to every connection (see sandboxHTTPTransport); a refusal is final,
+	// there is no direct fallback.
+	var sbPolicy *sandbox.EgressPolicy
+	if agent.SandboxRequired() {
+		sbPolicy = agent.SandboxEgressPolicy(ctx)
+		if err := sbPolicy.CheckURL(ctx, rawURL); err != nil {
+			return actool.Errorf("sandbox http tool blocked: " + err.Error()), nil
+		}
+	}
 	// The hook saw the parameters, not the URL they render (nor a URL written in
 	// the template): the target gate reads the rendered URL here, before the
 	// tool's own timeout starts, so a wait for an approval does not consume it.
@@ -647,11 +738,18 @@ func (s *Server) runHTTPTool(ctx context.Context, key string, execRaw json.RawMe
 	if intercept.ApplyAssessmentUserAgent(req) {
 		client.CheckRedirect = assessmentRedirectCheck(client.CheckRedirect)
 	}
+	if sbPolicy != nil {
+		client.CheckRedirect = sandboxRedirectCheck(sbPolicy, client.CheckRedirect)
+	}
 	// The current egress governor paces every request and redirect hop per host
 	// under the noise profile (off by default: the base transport itself). It is
 	// resolved per request, so a changed profile applies to the next call.
 	var base http.RoundTripper = http.DefaultTransport
-	if tr := s.httpToolTransport(ctx, key, spec); tr != nil {
+	tr := s.httpToolTransport(ctx, key, spec)
+	if sbPolicy != nil {
+		tr = sandboxHTTPTransport(tr, sbPolicy)
+	}
+	if tr != nil {
 		base = tr
 	}
 	client.Transport = egress.Current().Transport(key, base)
@@ -678,6 +776,37 @@ func assessmentRedirectCheck(check func(*http.Request, []*http.Request) error) f
 		}
 		return check(req, via)
 	}
+}
+
+// sandboxRedirectCheck refuses a redirect hop to a URL the task's egress policy
+// does not allow, before check runs: the call fails instead of following it.
+func sandboxRedirectCheck(policy *sandbox.EgressPolicy, check func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if err := policy.CheckURL(req.Context(), req.URL.String()); err != nil {
+			return fmt.Errorf("sandbox http tool blocked redirect: %w", err)
+		}
+		return check(req, via)
+	}
+}
+
+// sandboxHTTPTransport makes every connection of an http tool call go through
+// the WebFetch sandbox dialer, which checks the host against the policy and
+// dials only the IP it resolved and allowed. tr is httpToolTransport's result:
+// with a proxy, the proxy is the connection checked; a direct call drops the
+// environment proxy so the dialer sees the target, and keeps the pinned dialer
+// of a gated scope underneath.
+func sandboxHTTPTransport(tr *http.Transport, policy *sandbox.EgressPolicy) *http.Transport {
+	if tr == nil {
+		base, ok := http.DefaultTransport.(*http.Transport)
+		if !ok {
+			base = &http.Transport{}
+		}
+		tr = base.Clone()
+		tr.Proxy = nil
+		tr.DisableKeepAlives = true
+	}
+	tr.DialContext = agent.SandboxScopeDialContext("http tool", policy, tr.DialContext)
+	return tr
 }
 
 // httpToolTransport is the transport of one http tool call, or nil

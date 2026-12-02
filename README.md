@@ -606,7 +606,7 @@ runtime supports it.
 "LLM Configuration" page, which can also add a local Ollama server as a keyless provider (format
 "Ollama", default base URL `http://127.0.0.1:11434/v1`). Optional:
 `ARTEX_LLM_PROVIDER` (`anthropic | openai | openai-responses | ollama | bedrock-gateway`), `ARTEX_LLM_MODEL`,
-`ARTEX_LLM_BASE_URL`, `ARTEX_LLM_PROXY`.
+`ARTEX_LLM_BASE_URL`, `ARTEX_LLM_PROXY`. The model list and the connection test only reach public addresses; to test a local server, add its exact `host:port` to `ARTEX_LLM_PRIVATE_ENDPOINTS` (comma-separated, for example `host.docker.internal:11434`).
 
 **Base URL gotcha**: for the Anthropic format, enter the host **without** `/v1` (for example
 `https://api.anthropic.com`); ARTEX appends `/v1/messages`. OpenAI-format providers append
@@ -674,6 +674,13 @@ nothing launched from Bash is paced. The low-and-slow prompt block supplies the 
 every case.
 The **Target noise** card in System settings sets the profile at runtime (no restart) and shows the
 per-host counters; once saved, that setting takes precedence over `ARTEX_NOISE_PROFILE`.
+
+**DNS enrichment egress (own boundary)**: the async enrichment engine queries DNS directly, not
+through the recording proxy, so a configured HTTP proxy neither carries nor hides those lookups.
+`ARTEX_DNS_RESOLVERS` selects the resolvers: unset uses the deployment's `/etc/resolv.conf`,
+`off` disables DNS enrichment, and a comma-separated list of `IP`, `IP:port` or `host:port`
+entries restricts it to those resolvers. Without a usable resolver, enrichment stays disabled
+instead of falling back to a public resolver.
 
 **Scanner User-Agent (opt-in per task)** adds a stable ARTEX User-Agent to supported
 target requests so defenders can correlate them with an approved assessment. See the
@@ -871,6 +878,11 @@ expected and should stay enabled while troubleshooting.
 For a recurring problem, share the ARTEX version or commit, the model and version, and a sanitized
 excerpt of the affected input and result. Remove credentials, target data, and other sensitive
 content before sharing.
+
+### Reviewing a published vulnerability advisory
+
+See [Reviewing a published vulnerability advisory](docs/operator-advisory-review.md) for the
+CVE and GHSA review workflow.
 
 ### Backups
 
