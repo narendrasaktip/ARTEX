@@ -24,6 +24,7 @@ var errStreamAbandoned = errors.New("llmrec: consumer stopped reading before mes
 
 type taskIDContextKey struct{}
 type workerContextKey struct{}
+type slotContextKey struct{}
 
 // WithTaskID attaches the owning task registry id to an LLM call. Session ids
 // are based on exploration ids, which are not interchangeable with task ids.
@@ -64,6 +65,27 @@ func workerFrom(ctx context.Context) string {
 	}
 	worker, _ := ctx.Value(workerContextKey{}).(string)
 	return strings.TrimSpace(worker)
+}
+
+// WithWorkerSlot tags an LLM call with the pool slot that issued it (e.g.
+// "work#3"). Unlike WithWorker it does not change the agent lane, so the budget
+// ledger keeps counting worker turns while per-slot profile rotation becomes
+// auditable.
+func WithWorkerSlot(ctx context.Context, slot string) context.Context {
+	slot = strings.TrimSpace(slot)
+	if slot == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, slotContextKey{}, slot)
+}
+
+// workerSlotFrom returns the pool slot attached to ctx, or "" when none is set.
+func workerSlotFrom(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	slot, _ := ctx.Value(slotContextKey{}).(string)
+	return strings.TrimSpace(slot)
 }
 
 type usageSinkContextKey struct{}
@@ -164,6 +186,7 @@ func (r *Recorder) Stream(ctx context.Context, req llm.CompletionRequest) iter.S
 	if ov := workerFrom(ctx); ov != "" {
 		worker = ov
 	}
+	slot := workerSlotFrom(ctx)
 	expID := db.ParseExpID(parsedID)
 	taskID := TaskIDFrom(ctx)
 	if taskID == "" {
@@ -210,14 +233,14 @@ func (r *Recorder) Stream(ctx context.Context, req llm.CompletionRequest) iter.S
 				status = "error"
 			}
 			// Lightweight metering row — always written.
-			r.recordUsage(ctx, taskID, expID, worker, usage, int(time.Since(start).Milliseconds()), status)
+			r.recordUsage(ctx, taskID, expID, worker, slot, usage, int(time.Since(start).Milliseconds()), status)
 			// Context size telemetry (on by default) — independent of recordBodies.
 			if collectContext {
 				r.recordContext(taskID, worker, ctxMetrics, usage, status)
 			}
 			// Heavy trace row — only when body recording is on.
 			if recordBodies {
-				r.record(req, session, taskID, worker, reqBody, capt, start, textBuf.String(), thinkingBuf.String(), usage, stopReason, err)
+				r.record(req, session, taskID, worker, slot, reqBody, capt, start, textBuf.String(), thinkingBuf.String(), usage, stopReason, err)
 			}
 		}
 		defer func() { finish(ctx.Err()) }()
@@ -289,6 +312,7 @@ func (r *Recorder) Complete(ctx context.Context, req llm.CompletionRequest) (llm
 	if ov := workerFrom(ctx); ov != "" {
 		worker = ov
 	}
+	slot := workerSlotFrom(ctx)
 	expID := db.ParseExpID(parsedID)
 	taskID := TaskIDFrom(ctx)
 	if taskID == "" {
@@ -314,12 +338,12 @@ func (r *Recorder) Complete(ctx context.Context, req llm.CompletionRequest) (llm
 	} else {
 		reportStop(ctx, stopReason)
 	}
-	r.recordUsage(ctx, taskID, expID, worker, usage, int(time.Since(start).Milliseconds()), status)
+	r.recordUsage(ctx, taskID, expID, worker, slot, usage, int(time.Since(start).Milliseconds()), status)
 	if collectContext {
 		r.recordContext(taskID, worker, ctxMetrics, usage, status)
 	}
 	if recordBodies {
-		r.record(req, session, taskID, worker, reqBody, capt, start, msg.Text(), thinkingText(msg), usage, stopReason, err)
+		r.record(req, session, taskID, worker, slot, reqBody, capt, start, msg.Text(), thinkingText(msg), usage, stopReason, err)
 	}
 	return msg, stopReason, usage, err
 }
@@ -338,7 +362,7 @@ func thinkingText(msg llm.Message) string {
 // zero-token calls with no model, which carry nothing worth metering. The ctx
 // usage sink (if any) sees these calls even when no PostgreSQL recorder is set
 // (r.pg == nil), so a budget also counts calls that are not persisted.
-func (r *Recorder) recordUsage(ctx context.Context, taskID string, expID int64, worker string, usage llm.Usage, latencyMs int, status string) {
+func (r *Recorder) recordUsage(ctx context.Context, taskID string, expID int64, worker, slot string, usage llm.Usage, latencyMs int, status string) {
 	if r.model == "" && usage.InputTokens == 0 && usage.OutputTokens == 0 &&
 		usage.CacheReadTokens == 0 && usage.CacheWriteTokens == 0 {
 		return
@@ -353,6 +377,7 @@ func (r *Recorder) recordUsage(ctx context.Context, taskID string, expID int64, 
 		TaskID:        taskID,
 		ExplorationID: expID,
 		Worker:        worker,
+		WorkerSlot:    slot,
 		Model:         r.model,
 		ProfileName:   r.prof,
 		LatencyMs:     latencyMs,
@@ -370,7 +395,7 @@ func (r *Recorder) recordUsage(ctx context.Context, taskID string, expID int64, 
 // record persists one LLM call to PostgreSQL before the provider stream returns.
 // Keeping the write inside the owning task operation means task deletion can
 // drain calls and then remove records without a late async insert recreating one.
-func (r *Recorder) record(req llm.CompletionRequest, session, taskID, worker, reqBody string, capt *Capture, start time.Time, text, thinking string, usage llm.Usage, stopReason string, streamErr error) {
+func (r *Recorder) record(req llm.CompletionRequest, session, taskID, worker, slot, reqBody string, capt *Capture, start time.Time, text, thinking string, usage llm.Usage, stopReason string, streamErr error) {
 	latency := int(time.Since(start).Milliseconds())
 	status := "ok"
 	errMsg := ""
@@ -405,6 +430,7 @@ func (r *Recorder) record(req llm.CompletionRequest, session, taskID, worker, re
 		SessionID:    session,
 		TaskID:       taskID,
 		Worker:       worker,
+		WorkerSlot:   slot,
 		Model:        model,
 		ProfileName:  r.prof,
 		LatencyMs:    latency,

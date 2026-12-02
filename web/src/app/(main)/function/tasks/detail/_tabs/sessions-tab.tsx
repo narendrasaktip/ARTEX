@@ -69,6 +69,7 @@ import type {
   TaskLLMResolution,
   TaskLLMResolutions,
   TaskNode,
+  TaskRotationState,
   TokenTotal,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -636,6 +637,7 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
   const [taskTokens, setTaskTokens] = React.useState<TokenTotal | null>(null);
   const [sessionTokens, setSessionTokens] = React.useState<Record<string, SessionTokenUsage>>({});
   const [llmResolutions, setLLMResolutions] = React.useState<TaskLLMResolutions | null>(null);
+  const [rotation, setRotation] = React.useState<TaskRotationState | null>(null);
   // Pending intercept requests for this task — used to show warning icons on sessions.
   const [pendingIntercepts, setPendingIntercepts] = React.useState<InterceptApprovalRow[]>([]);
 
@@ -833,11 +835,23 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
         .catch(() => {
           // Polling is best-effort; the next interval retries automatically.
         });
+    const loadRotation = () =>
+      api
+        .taskLLMRotation(taskId)
+        .then((value) => {
+          if (alive) setRotation(value);
+        })
+        .catch(() => {
+          // best-effort; the next poll retries
+        });
     void load();
+    void loadRotation();
     const stopPolling = setVisibleInterval(load, 10_000);
+    const stopRotationPolling = setVisibleInterval(loadRotation, 10_000);
     return () => {
       alive = false;
       stopPolling();
+      stopRotationPolling();
     };
   }, [taskId]);
 
@@ -1688,6 +1702,57 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
                         </button>
                       )}
                     </div>
+                    {role === "worker" && rotation && rotation.members.length > 0 && (
+                      <div className="mx-2 mb-1 rounded-md border bg-muted/40 p-2 text-[11px]">
+                        <div className="flex items-center gap-1.5 font-medium">
+                          <span
+                            className={cn(
+                              "size-1.5 rounded-full",
+                              rotation.proof.ok ? "bg-emerald-500" : "bg-amber-500",
+                            )}
+                          />
+                          {rotation.rotate ? t("Round-robin on") : t("Round-robin off")}
+                          <span className="text-muted-foreground">
+                            ·{" "}
+                            {rotation.source === "task_chain"
+                              ? t("task chain")
+                              : rotation.source === "global_pool"
+                                ? t("global pool")
+                                : t("no pool")}
+                          </span>
+                          {rotation.proof.calls > 0 && (
+                            <span className="ml-auto tabular-nums text-muted-foreground">
+                              {rotation.proof.distinct_profiles}/{rotation.members.length} {t("profiles used")}
+                            </span>
+                          )}
+                        </div>
+                        {rotation.slots.length > 0 && (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {rotation.slots.map((sl) => {
+                              const used = rotation.proof.slot_profiles.find((p) => p.worker_slot === sl.slot);
+                              const label = sl.pinned_name || used?.profile_name;
+                              const ok = !sl.pinned_profile || used?.profile_name === sl.pinned_name;
+                              return (
+                                <span
+                                  key={sl.slot}
+                                  className="inline-flex items-center gap-1 rounded border px-1 py-0.5 text-[10px]"
+                                >
+                                  <span className="font-mono">{sl.slot}</span>
+                                  <span
+                                    className={cn("size-1.5 rounded-full", ok ? "bg-emerald-500" : "bg-destructive")}
+                                  />
+                                  <span className="max-w-24 truncate">{label || t("none")}</span>
+                                  <span className="tabular-nums text-muted-foreground">{sl.calls}</span>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
+                        {rotation.proof.reason && (
+                          <div className="mt-1 text-muted-foreground">{rotation.proof.reason}</div>
+                        )}
+                      </div>
+                    )}
                     {items.map((s) => {
                       const meta = s.role === "worker" ? sessionMeta.get(s.id) : undefined;
                       return (

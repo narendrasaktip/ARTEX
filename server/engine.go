@@ -15,6 +15,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/artex/sandbox"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
@@ -1479,6 +1480,11 @@ func (e *Engine) intentWorkContext(ctx context.Context, t *Task, name ...string)
 	}
 	// per-work child context so the planner's kill_work can stop just this work.
 	workCtx, workCancel = context.WithCancelCause(ectx)
+	// Tag the call lane with the pool slot so the usage ledger can show which
+	// worker ran which profile (rotation audit). The coarse lane stays "worker".
+	if len(name) > 0 {
+		workCtx = llmrec.WithWorkerSlot(workCtx, name[0])
+	}
 	// Per-intent LLM rotation (#85): the pin travels through the run context
 	// into the provider resolver; non-worker roles and failover keep the active
 	// head. A pinned profile that is exhausted or breaker-tripped still fails

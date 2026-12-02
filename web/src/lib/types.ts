@@ -722,6 +722,42 @@ export interface TaskLLMResolutions {
   worker: TaskLLMResolution;
 }
 
+// Rotation audit: configured chain, per-slot pins, and measured per-profile
+// counts proving whether rotation actually spread calls.
+export interface TaskRotationMember {
+  profile_id: string;
+  name: string;
+  model: string;
+  position: number;
+  status?: string;
+  source: "task_chain" | "global_pool";
+}
+
+export interface TaskRotationSlot {
+  slot: string;
+  pinned_profile?: string;
+  pinned_name?: string;
+  calls: number;
+  distinct_profiles: number;
+}
+
+export interface TaskRotationProof {
+  calls: number;
+  distinct_profiles: number;
+  profiles: { profile_name: string; calls: number }[];
+  slot_profiles: { worker_slot: string; profile_name: string; calls: number }[];
+  ok: boolean;
+  reason: string;
+}
+
+export interface TaskRotationState {
+  rotate: boolean;
+  source: "task_chain" | "global_pool" | "off";
+  members: TaskRotationMember[];
+  slots: TaskRotationSlot[];
+  proof: TaskRotationProof;
+}
+
 // ---- Agent triggers (P3 scheduling, custom agents only) ----
 export interface AgentTrigger {
   id: number;

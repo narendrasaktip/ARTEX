@@ -245,6 +245,22 @@ func (t *Task) profileForSlot(ordinal int) (int64, bool) {
 	return ids[(ordinal-1)%len(ids)], true
 }
 
+// TaskPinForSlot exposes the slot→profile pin for read-only surfaces (the
+// rotation audit). Unlike profileForSlot it reports the pin even when rotation
+// is currently off, since the chain slot mapping is still the intended layout.
+func (t *Task) TaskPinForSlot(ordinal int) (int64, bool) {
+	if ordinal < 1 {
+		return 0, false
+	}
+	t.llmMu.RLock()
+	defer t.llmMu.RUnlock()
+	ids := t.LLMProfileIDs
+	if len(ids) == 0 {
+		return 0, false
+	}
+	return ids[(ordinal-1)%len(ids)], true
+}
+
 func (t *Task) setLLMState(profileID, activeID *int64, profileIDs []int64, revision int64, state, reason string, rotate ...bool) bool {
 	t.llmMu.Lock()
 	defer t.llmMu.Unlock()

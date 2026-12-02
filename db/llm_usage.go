@@ -17,6 +17,7 @@ type LLMUsage struct {
 	TaskID        string `json:"task_id"`        // task registry id (matches llm_records.task_id)
 	ExplorationID int64  `json:"exploration_id"` // exploration id parsed from the session (0 = unknown/non-task)
 	Worker        string `json:"worker"`         // agent lane: worker / planner / mainagent / goals
+	WorkerSlot    string `json:"worker_slot"`    // pool slot label, e.g. work#3 (empty for non-slot callers)
 	Model         string `json:"model"`
 	ProfileName   string `json:"profile_name"`
 	LatencyMs     int    `json:"latency_ms"`
@@ -60,9 +61,9 @@ func (d *DB) InsertLLMUsage(u *LLMUsage) error {
 		expID = u.ExplorationID
 	}
 	_, err := d.Exec(`
-INSERT INTO llm_usage(task_id, exploration_id, worker, model, profile_name, latency_ms, input_tokens, output_tokens, cache_read, cache_write, status)
-VALUES (NULLIF($1,''),$2,NULLIF($3,''),NULLIF($4,''),NULLIF($5,''),$6,$7,$8,$9,$10,$11)`,
-		u.TaskID, expID, u.Worker, u.Model, u.ProfileName,
+INSERT INTO llm_usage(task_id, exploration_id, worker, worker_slot, model, profile_name, latency_ms, input_tokens, output_tokens, cache_read, cache_write, status)
+VALUES (NULLIF($1,''),$2,NULLIF($3,''),NULLIF($4,''),NULLIF($5,''),NULLIF($6,''),$7,$8,$9,$10,$11,$12)`,
+		u.TaskID, expID, u.Worker, u.WorkerSlot, u.Model, u.ProfileName,
 		u.LatencyMs, u.InputTokens, u.OutputTokens, u.CacheRead, u.CacheWrite, u.Status)
 	return err
 }
@@ -393,4 +394,98 @@ func applyCostEur(d *DB, out []ProfileUsage) error {
 		out[i].CostEur = &c
 	}
 	return nil
+}
+
+// LLMSlotCall is one recent LLM call used by the rotation audit: which pool
+// slot ran, on which profile, and whether it succeeded.
+type LLMSlotCall struct {
+	Ts          time.Time `json:"ts"`
+	WorkerSlot  string    `json:"worker_slot"`
+	ProfileName string    `json:"profile_name"`
+	Model       string    `json:"model"`
+	Status      string    `json:"status"`
+}
+
+// LLMProfileCount is a per-profile call count within one task.
+type LLMProfileCount struct {
+	ProfileName string `json:"profile_name"`
+	Calls       int    `json:"calls"`
+}
+
+// LLMSlotProfile is a (slot, profile) pair with its call count.
+type LLMSlotProfile struct {
+	WorkerSlot  string `json:"worker_slot"`
+	ProfileName string `json:"profile_name"`
+	Calls       int    `json:"calls"`
+}
+
+// RecentTaskLLMCalls returns the newest calls for a task (bounded, newest first)
+// for the operator-facing rotation audit. Rows without a slot are excluded: only
+// worker-slot calls can prove rotation.
+func (d *DB) RecentTaskLLMCalls(taskID string, limit int) ([]LLMSlotCall, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	rows, err := d.Query(`
+SELECT ts, COALESCE(worker_slot,''), COALESCE(profile_name,''), COALESCE(model,''), COALESCE(status,'')
+FROM llm_usage
+WHERE task_id=$1 AND worker_slot IS NOT NULL
+ORDER BY id DESC LIMIT $2`, taskID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []LLMSlotCall{}
+	for rows.Next() {
+		var c LLMSlotCall
+		if err := rows.Scan(&c.Ts, &c.WorkerSlot, &c.ProfileName, &c.Model, &c.Status); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// TaskLLMProfileCounts counts a task's worker-slot calls per profile.
+func (d *DB) TaskLLMProfileCounts(taskID string) ([]LLMProfileCount, error) {
+	rows, err := d.Query(`
+SELECT COALESCE(profile_name,''), COUNT(*)
+FROM llm_usage
+WHERE task_id=$1 AND worker_slot IS NOT NULL
+GROUP BY 1 ORDER BY 2 DESC`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []LLMProfileCount{}
+	for rows.Next() {
+		var c LLMProfileCount
+		if err := rows.Scan(&c.ProfileName, &c.Calls); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// TaskLLMSlotProfiles lists which profiles each slot actually ran, with counts.
+func (d *DB) TaskLLMSlotProfiles(taskID string) ([]LLMSlotProfile, error) {
+	rows, err := d.Query(`
+SELECT COALESCE(worker_slot,''), COALESCE(profile_name,''), COUNT(*)
+FROM llm_usage
+WHERE task_id=$1 AND worker_slot IS NOT NULL
+GROUP BY 1,2 ORDER BY 1,3 DESC`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []LLMSlotProfile{}
+	for rows.Next() {
+		var c LLMSlotProfile
+		if err := rows.Scan(&c.WorkerSlot, &c.ProfileName, &c.Calls); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }
