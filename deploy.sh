@@ -72,7 +72,16 @@ ufw allow 80/tcp
 ufw allow 443/tcp
 
 if [[ -e "$APP_DIR/.git" ]]; then
-  echo "Using existing checkout: $(git -C "$APP_DIR" rev-parse HEAD)"
+  current_origin=$(git -C "$APP_DIR" remote get-url origin 2>/dev/null || true)
+  if [[ "$current_origin" != "$REPO_URL" ]]; then
+    echo "Checkout origin is $current_origin, not $REPO_URL." >&2
+    echo "Switching origin to $REPO_URL (local changes are kept)." >&2
+    git -C "$APP_DIR" remote set-url origin "$REPO_URL"
+  fi
+  echo "Updating existing checkout: $(git -C "$APP_DIR" rev-parse --short HEAD)"
+  git -C "$APP_DIR" fetch origin
+  git -C "$APP_DIR" merge --ff-only origin/"$(git -C "$APP_DIR" rev-parse --abbrev-ref HEAD)" \
+    || { echo 'Could not fast-forward the checkout; commit or discard local changes first.' >&2; exit 1; }
 else
   [[ ! -e "$APP_DIR" ]] || { echo "$APP_DIR exists and is not a Git checkout; aborting." >&2; exit 1; }
   git clone "$REPO_URL" "$APP_DIR"
