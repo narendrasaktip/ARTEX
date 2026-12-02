@@ -221,6 +221,10 @@ BEGIN
   END IF;
 END $$;
 SQL
+  # A proxy keeps its scope in its environment, so an existing one still carries
+  # the old allowlist. Drop them; the runner recreates one per task on its next
+  # tool call with the approved scope.
+  for id in $(docker ps -aq --filter name=artex-egress-); do docker rm -f "$id" >/dev/null; done
 }
 APPROVE_TASK_SCOPE=${APPROVE_TASK_SCOPE:-1}
 

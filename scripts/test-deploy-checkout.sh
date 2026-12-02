@@ -44,4 +44,5 @@ echo 'diverged checkout checks passed'
 sed -n '/^approve_task_scope() {$/,/^}$/p' "$root/deploy.sh" > "$tmp/scope.sh"
 grep -q 'approved_by_operator = TRUE' "$tmp/scope.sh"
 grep -q 'APPROVE_TASK_SCOPE' "$tmp/scope.sh"
+grep -q 'artex-egress-' "$tmp/scope.sh"
 echo 'scope approval checks passed'
