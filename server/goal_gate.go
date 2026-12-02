@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	pgdb "github.com/Autumn-27/artex/db"
 )
 
 // Ambiguity gate (ouroboros take, #99): a task goal must name a concrete target
@@ -76,6 +78,18 @@ func goalScopeTargets(goal string) []goalScopeTarget {
 		seen[value] = true
 		out = append(out, goalScopeTarget{Kind: kind, Value: value})
 	}
+	// A named host approves its registrable root: the operator named the site, and
+	// an approved root already covers every subdomain in the egress policy, so the
+	// exact host would only cost extra rows. PSL keeps shared suffixes apart
+	// (user.github.io stays user.github.io). Unclassifiable hosts stay themselves.
+	addHost := func(host string) {
+		host = strings.ToLower(host)
+		if net.ParseIP(host) != nil {
+			add("ip", host)
+			return
+		}
+		add("host", host)
+	}
 	for _, raw := range goalURLRE.FindAllString(g, -1) {
 		u, err := url.Parse(strings.TrimRight(raw, ".,;)"))
 		if err != nil {
@@ -85,11 +99,7 @@ func goalScopeTargets(goal string) []goalScopeTarget {
 		if host == "" || strings.EqualFold(host, "localhost") {
 			continue
 		}
-		if net.ParseIP(host) != nil {
-			add("ip", host)
-			continue
-		}
-		add("subdomain", host)
+		addHost(host)
 	}
 	for _, raw := range goalIPv4RE.FindAllString(g, -1) {
 		host := raw
@@ -111,12 +121,12 @@ func goalScopeTargets(goal string) []goalScopeTarget {
 		if host == "" || net.ParseIP(host) != nil || strings.EqualFold(host, "localhost") {
 			continue
 		}
-		add("subdomain", host)
+		addHost(host)
 	}
 	// goalDomainRE cannot cross a dot, so "sepatu.cicuci.com" also yields the
 	// partial "sepatu.cicuci", and "a.example.com" also yields "example.com".
 	// Drop any candidate that is a dot-fragment (prefix or suffix) of another.
-	kept := out[:0]
+	kept := make([]goalScopeTarget, 0, len(out))
 	for _, cand := range out {
 		shadowed := false
 		for _, other := range out {
@@ -133,5 +143,34 @@ func goalScopeTargets(goal string) []goalScopeTarget {
 			kept = append(kept, cand)
 		}
 	}
-	return kept
+	// Approve the registrable root of every surviving host: an approved root
+	// already covers all its subdomains in the egress policy, so the exact host
+	// would only add rows. PSL keeps shared suffixes apart (user.github.io stays
+	// user.github.io); an unclassifiable host stays itself.
+	out = out[:0]
+	seen = map[string]bool{}
+	for _, cand := range kept {
+		kind, value := cand.Kind, cand.Value
+		if kind == "host" {
+			kind, value = "root_domain", cand.Value
+			if root, _ := pgdb.RootDomain(value); root != "" {
+				value = root
+			}
+		}
+		// "a.b.example.co.uk" also yields the fragment "example.co"; the longer
+		// root wins.
+		shadowed := false
+		for _, done := range out {
+			if strings.HasSuffix(done.Value, "."+value) || strings.HasPrefix(done.Value, value+".") {
+				shadowed = true
+				break
+			}
+		}
+		if shadowed || seen[value] || len(out) >= maxGoalScopeTargets {
+			continue
+		}
+		seen[value] = true
+		out = append(out, goalScopeTarget{Kind: kind, Value: value})
+	}
+	return out
 }

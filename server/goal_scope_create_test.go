@@ -1,8 +1,10 @@
 package server
+
 import (
 	"strings"
 	"testing"
 )
+
 // A URL in either field is operator intent. The seed text joins description and
 // goal, so scope extraction must cover both; before this only the goal counted.
 func TestCreateTaskApprovesScopeFromDescriptionAndGoal(t *testing.T) {
@@ -30,6 +32,7 @@ func TestCreateTaskApprovesScopeFromDescriptionAndGoal(t *testing.T) {
 		}
 	}
 }
+
 // [targetless] must not approve anything even when a URL is quoted.
 func TestCreateTaskTargetlessApprovesNoScope(t *testing.T) {
 	g := newGateServer(t)

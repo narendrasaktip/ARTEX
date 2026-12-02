@@ -45,12 +45,12 @@ func TestGoalScopeTargets(t *testing.T) {
 		{
 			name: "url becomes subdomain",
 			goal: "Audit https://sepatu.cicuci.com/api/v1/health for auth bypass and record evidence.",
-			want: []goalScopeTarget{{Kind: "subdomain", Value: "sepatu.cicuci.com"}},
+			want: []goalScopeTarget{{Kind: "root_domain", Value: "cicuci.com"}},
 		},
 		{
 			name: "url and bare domain dedupe",
 			goal: "Probe https://api.example.org/v1 and also api.example.org directly.",
-			want: []goalScopeTarget{{Kind: "subdomain", Value: "api.example.org"}},
+			want: []goalScopeTarget{{Kind: "root_domain", Value: "example.org"}},
 		},
 		{
 			name: "ipv4 with port becomes ip",
@@ -70,19 +70,29 @@ func TestGoalScopeTargets(t *testing.T) {
 		{
 			name: "trailing dot and case normalized",
 			goal: "Check HTTPS://Sepatu.Cicuci.COM./login for redirect issues.",
-			want: []goalScopeTarget{{Kind: "subdomain", Value: "sepatu.cicuci.com"}},
+			want: []goalScopeTarget{{Kind: "root_domain", Value: "cicuci.com"}},
 		},
 		{
 			name: "partial suffix host dropped",
 			goal: "Audit https://sepatu.cicuci.com/api/v1/health for auth bypass.",
-			want: []goalScopeTarget{{Kind: "subdomain", Value: "sepatu.cicuci.com"}},
+			want: []goalScopeTarget{{Kind: "root_domain", Value: "cicuci.com"}},
+		},
+		{
+			name: "deep subdomain approves the registrable root",
+			goal: "Audit https://a.b.example.co.uk/x for injection.",
+			want: []goalScopeTarget{{Kind: "root_domain", Value: "example.co.uk"}},
+		},
+		{
+			name: "shared suffix host stays its own root",
+			goal: "Audit https://user.github.io/x for injection.",
+			want: []goalScopeTarget{{Kind: "root_domain", Value: "user.github.io"}},
 		},
 		{
 			name: "two distinct hosts both kept",
 			goal: "Compare https://a.example.com/x with https://b.example.org/y.",
 			want: []goalScopeTarget{
-				{Kind: "subdomain", Value: "a.example.com"},
-				{Kind: "subdomain", Value: "b.example.org"},
+				{Kind: "root_domain", Value: "example.com"},
+				{Kind: "root_domain", Value: "example.org"},
 			},
 		},
 	}
