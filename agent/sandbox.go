@@ -111,7 +111,10 @@ func ExecInSandbox(ctx context.Context, argv []string, workingDir string, timeou
 		ScopeCIDRs:   info.ScopeCIDRs,
 	}
 	resp, err := ex.Runner.Exec(ctx, info.TaskID, req)
-	if err != nil && sandbox.IsUnavailable(err) && ex.OnUnavailable != nil {
+	// A cancelled ctx is not a runner fault: the panel already stopped the run
+	// (pause/delete) or the run hit its own deadline while a tool was in flight.
+	// Reporting it as unavailable would pause the whole task a second time.
+	if err != nil && ctx.Err() == nil && sandbox.IsUnavailable(err) && ex.OnUnavailable != nil {
 		ex.OnUnavailable(info.TaskID, err)
 	}
 	return resp, err

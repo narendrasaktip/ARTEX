@@ -3,6 +3,8 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -68,5 +70,47 @@ func TestSandboxWebFetchBlocksNonScopeIP(t *testing.T) {
 	}
 	if resOK.IsError || !strings.Contains(resOK.Flatten(), "LOCAL_CANARY_BODY") {
 		t.Fatalf("expected scoped WebFetch to succeed, got isError=%v text=%q", resOK.IsError, resOK.Flatten())
+	}
+}
+
+type unavailableRunner struct{ err error }
+
+func (r unavailableRunner) Exec(context.Context, string, sandbox.ExecRequest) (sandbox.ExecResponse, error) {
+	return sandbox.ExecResponse{}, r.err
+}
+
+// TestExecInSandboxDoesNotReportCancelledContext: a tool cut off by the run's
+// own deadline or a pause is not a runner outage; pausing again would be noise.
+func TestExecInSandboxDoesNotReportCancelledContext(t *testing.T) {
+	var reported []string
+	SetSandboxExecutor(&SandboxExecutor{
+		Mode:   sandbox.ModeRequired,
+		Runner: unavailableRunner{err: errors.New("transport: context deadline exceeded")},
+		OnUnavailable: func(taskID string, _ error) {
+			reported = append(reported, taskID)
+		},
+	})
+	t.Cleanup(func() { SetSandboxExecutor(nil) })
+	info := SandboxRunInfo{TaskID: "t1", TaskDir: t.TempDir()}
+
+	cancelled, cancel := context.WithCancel(WithSandboxRunInfo(context.Background(), info))
+	cancel()
+	if _, err := ExecInSandbox(cancelled, []string{"true"}, "", 0, nil); err == nil {
+		t.Fatal("expected the runner error to surface")
+	}
+	if len(reported) != 0 {
+		t.Fatalf("cancelled ctx reported unavailable: %v", reported)
+	}
+
+	// Without cancellation the same error must reach OnUnavailable.
+	live := WithSandboxRunInfo(context.Background(), info)
+	deadlineErr := fmt.Errorf("%w: context deadline exceeded", sandbox.ErrRunnerUnavailable)
+	SetSandboxExecutor(&SandboxExecutor{Mode: sandbox.ModeRequired, Runner: unavailableRunner{err: deadlineErr},
+		OnUnavailable: func(taskID string, _ error) { reported = append(reported, taskID) }})
+	if _, err := ExecInSandbox(live, []string{"true"}, "", 0, nil); err == nil {
+		t.Fatal("expected the runner error to surface")
+	}
+	if len(reported) != 1 || reported[0] != "t1" {
+		t.Fatalf("live failure not reported: %v", reported)
 	}
 }
