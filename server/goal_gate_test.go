@@ -35,3 +35,78 @@ func TestGoalGateCheck(t *testing.T) {
 		}
 	}
 }
+
+func TestGoalScopeTargets(t *testing.T) {
+	cases := []struct {
+		name string
+		goal string
+		want []goalScopeTarget
+	}{
+		{
+			name: "url becomes subdomain",
+			goal: "Audit https://sepatu.cicuci.com/api/v1/health for auth bypass and record evidence.",
+			want: []goalScopeTarget{{Kind: "subdomain", Value: "sepatu.cicuci.com"}},
+		},
+		{
+			name: "url and bare domain dedupe",
+			goal: "Probe https://api.example.org/v1 and also api.example.org directly.",
+			want: []goalScopeTarget{{Kind: "subdomain", Value: "api.example.org"}},
+		},
+		{
+			name: "ipv4 with port becomes ip",
+			goal: "Recon 10.0.0.5:8080 and map every listening service.",
+			want: []goalScopeTarget{{Kind: "ip", Value: "10.0.0.5"}},
+		},
+		{
+			name: "localhost skipped",
+			goal: "Verify localhost:3000 health endpoints respond identically.",
+			want: nil,
+		},
+		{
+			name: "targetless opt-out",
+			goal: "[targetless] summarize the attached material into hypotheses.",
+			want: nil,
+		},
+		{
+			name: "trailing dot and case normalized",
+			goal: "Check HTTPS://Sepatu.Cicuci.COM./login for redirect issues.",
+			want: []goalScopeTarget{{Kind: "subdomain", Value: "sepatu.cicuci.com"}},
+		},
+		{
+			name: "partial suffix host dropped",
+			goal: "Audit https://sepatu.cicuci.com/api/v1/health for auth bypass.",
+			want: []goalScopeTarget{{Kind: "subdomain", Value: "sepatu.cicuci.com"}},
+		},
+		{
+			name: "two distinct hosts both kept",
+			goal: "Compare https://a.example.com/x with https://b.example.org/y.",
+			want: []goalScopeTarget{
+				{Kind: "subdomain", Value: "a.example.com"},
+				{Kind: "subdomain", Value: "b.example.org"},
+			},
+		},
+	}
+	for _, tc := range cases {
+		got := goalScopeTargets(tc.goal)
+		if len(got) != len(tc.want) {
+			t.Fatalf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+		for i := range got {
+			if got[i] != tc.want[i] {
+				t.Fatalf("%s: got %v, want %v", tc.name, got, tc.want)
+			}
+		}
+	}
+}
+
+func TestGoalScopeTargetsCap(t *testing.T) {
+	var b strings.Builder
+	for i := 0; i < 15; i++ {
+		b.WriteString("host")
+		b.WriteString(string(rune('a' + i)))
+		b.WriteString(".example.com ")
+	}
+	if got := goalScopeTargets(b.String()); len(got) != maxGoalScopeTargets {
+		t.Fatalf("got %d targets, want cap %d", len(got), maxGoalScopeTargets)
+	}
+}

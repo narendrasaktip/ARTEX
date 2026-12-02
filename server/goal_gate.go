@@ -2,6 +2,8 @@ package server
 
 import (
 	"errors"
+	"net"
+	"net/url"
 	"regexp"
 	"strings"
 )
@@ -39,4 +41,97 @@ func goalGateCheck(goal string) error {
 		return nil
 	}
 	return errors.New("goal names no target: include the URL/host/IP/path under test (or the literal marker [targetless] for target-less analysis tasks) so workers cannot be dispatched against an unrelated asset")
+}
+
+// goalScopeTarget is one operator-approved scope entry derived from the goal.
+type goalScopeTarget struct {
+	Kind  string
+	Value string
+}
+
+// maxGoalScopeTargets bounds how many hosts one goal may auto-approve.
+const maxGoalScopeTargets = 10
+
+// goalScopeTargets extracts the hosts an operator already named in the goal so
+// they can be written as operator-approved task_scope rows at creation. The
+// operator typed the target, so it is operator intent — without this every new
+// task starts with an empty allowlist and the sandbox proxy denies everything
+// until someone approves scope by hand.
+// Hostnames become precise "subdomain" rows (not root_domain: the goal names a
+// host, not a whole tree). IP literals become "ip" rows. Paths and localhost
+// carry no routable host and are skipped.
+func goalScopeTargets(goal string) []goalScopeTarget {
+	g := strings.TrimSpace(goal)
+	if goalTargetlessRE.MatchString(g) {
+		return nil
+	}
+	seen := map[string]bool{}
+	out := make([]goalScopeTarget, 0, 4)
+	add := func(kind, value string) {
+		value = strings.ToLower(strings.TrimSpace(value))
+		value = strings.TrimSuffix(value, ".")
+		if value == "" || seen[value] || len(out) >= maxGoalScopeTargets {
+			return
+		}
+		seen[value] = true
+		out = append(out, goalScopeTarget{Kind: kind, Value: value})
+	}
+	for _, raw := range goalURLRE.FindAllString(g, -1) {
+		u, err := url.Parse(strings.TrimRight(raw, ".,;)"))
+		if err != nil {
+			continue
+		}
+		host := u.Hostname()
+		if host == "" || strings.EqualFold(host, "localhost") {
+			continue
+		}
+		if net.ParseIP(host) != nil {
+			add("ip", host)
+			continue
+		}
+		add("subdomain", host)
+	}
+	for _, raw := range goalIPv4RE.FindAllString(g, -1) {
+		host := raw
+		if h, _, err := net.SplitHostPort(raw); err == nil {
+			host = h
+		}
+		if net.ParseIP(host) != nil {
+			add("ip", host)
+		}
+	}
+	for _, raw := range goalDomainRE.FindAllString(g, -1) {
+		host := raw
+		if h, _, err := net.SplitHostPort(raw); err == nil {
+			host = h
+		}
+		if i := strings.IndexByte(host, '/'); i >= 0 {
+			host = host[:i]
+		}
+		if host == "" || net.ParseIP(host) != nil || strings.EqualFold(host, "localhost") {
+			continue
+		}
+		add("subdomain", host)
+	}
+	// goalDomainRE cannot cross a dot, so "sepatu.cicuci.com" also yields the
+	// partial "sepatu.cicuci", and "a.example.com" also yields "example.com".
+	// Drop any candidate that is a dot-fragment (prefix or suffix) of another.
+	kept := out[:0]
+	for _, cand := range out {
+		shadowed := false
+		for _, other := range out {
+			if other.Value == cand.Value {
+				continue
+			}
+			if strings.HasPrefix(other.Value, cand.Value+".") ||
+				strings.HasSuffix(other.Value, "."+cand.Value) {
+				shadowed = true
+				break
+			}
+		}
+		if !shadowed {
+			kept = append(kept, cand)
+		}
+	}
+	return kept
 }

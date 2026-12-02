@@ -1935,6 +1935,19 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// The operator typed the target in the goal, so it is operator intent: write
+	// it as operator-approved scope now. Without this every new task starts with
+	// an empty sandbox allowlist and the egress proxy denies everything until
+	// someone approves scope by hand. Best-effort: a scope write never fails the
+	// task, the operator can still add scope from the overview tab.
+	if as := s.m.Assets(); as != nil {
+		taskNum, _ := strconv.ParseInt(t.ID, 10, 64)
+		for _, target := range goalScopeTargets(req.Goal) {
+			if _, err := as.AddOperatorScope(taskNum, target.Kind, target.Value, "named in the task goal"); err != nil {
+				log.Printf("[task] #%s goal scope %s %q: %v", t.ID, target.Kind, target.Value, err)
+			}
+		}
+	}
 	// Shared post-create flow (seed + seed intent + background goal decomposition + engine.Run), reusing the same launchTask as spawn_task.
 	// launchTask is async internally and never blocks the UI — goal decomposition visibly proceeds in the background.
 	s.launchTask(t, req.Description+" "+req.Goal, req.SeedFirstIntent != nil && *req.SeedFirstIntent)
