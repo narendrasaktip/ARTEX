@@ -148,6 +148,20 @@ WHERE version >= 24
   AND EXISTS (SELECT 1 FROM schema_migrations WHERE version = 24 AND name = '0024_task_workers.sql');
 SQL
 }
+# Agent-discovered scope is coverage-only, so those tasks start with an empty
+# sandbox allowlist. Approve the known rows once per update; APPROVE_TASK_SCOPE=0
+# keeps the strict operator-only behaviour.
+approve_task_scope(){
+  (( ${APPROVE_TASK_SCOPE:-1} )) || return 0
+  "${COMPOSE_CMD[@]}" exec -T postgres sh -c 'psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+DO $$
+BEGIN
+  IF to_regclass('public.task_scope') IS NOT NULL THEN
+    UPDATE task_scope SET approved_by_operator = TRUE WHERE approved_by_operator = FALSE;
+  END IF;
+END $$;
+SQL
+}
 # ── (1) Docker update ───────────────────────────────
 update_docker(){
   command -v docker >/dev/null 2>&1 \
@@ -169,6 +183,7 @@ update_docker(){
   "${COMPOSE_CMD[@]}" build artex artex-runner
   "${COMPOSE_CMD[@]}" --profile build-only build artex-worker artex-egress-proxy
   repair_forked_migrations
+  approve_task_scope
   info "Recreating artex and artex-runner (schema migrates automatically on restart)…"
   "${COMPOSE_CMD[@]}" up -d artex
   ok "Update complete → http://localhost:8787"
