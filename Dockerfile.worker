@@ -23,7 +23,7 @@ RUN set -eux; \
       bash ca-certificates curl dnsutils git iputils-ping jq netcat-openbsd \
       nmap openssh-client perl python3 python3-pip procps whois masscan dirb \
       whatweb wapiti fierce hydra john socat tcpdump smbclient ldap-utils snmp \
-      proxychains4 sshpass wafw00f gobuster wfuzz sslscan testssl.sh \
+      proxychains4 sshpass wafw00f gobuster wfuzz sslscan testssl.sh python-is-python3 \
       dnsrecon dnsenum python3-impacket python3-paramiko python3-scapy libpcap0.8; \
     rm -rf /var/lib/apt/lists/*; \
     groupadd -g 10001 exec; \
