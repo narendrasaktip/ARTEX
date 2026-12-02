@@ -1972,7 +1972,9 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	// task, the operator can still add scope from the overview tab.
 	if as := s.m.Assets(); as != nil {
 		taskNum, _ := strconv.ParseInt(t.ID, 10, 64)
-		for _, target := range goalScopeTargets(req.Goal) {
+		// The target is typed in either field: the seed text joins both, so scope
+		// extraction must too, or a URL only in the description is not approved.
+		for _, target := range goalScopeTargets(req.Description + " " + req.Goal) {
 			if _, err := as.AddOperatorScope(taskNum, target.Kind, target.Value, "named in the task goal"); err != nil {
 				log.Printf("[task] #%s goal scope %s %q: %v", t.ID, target.Kind, target.Value, err)
 			}
