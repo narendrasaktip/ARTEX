@@ -9,4 +9,6 @@ grep -q 'install-recon-tools.sh' "$root/Dockerfile.worker"
 grep -q 'COPY --from=tools /out/ /usr/local/bin/' "$root/Dockerfile.worker"
 grep -q 'NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates' "$root/Dockerfile.worker"
 sh -n "$root/scripts/install-recon-tools.sh"
+grep -q 'worker image is missing' "$root/deploy.sh"
+grep -q 'for b in curl nmap nuclei' "$root/Dockerfile.worker"
 echo 'worker image checks passed'

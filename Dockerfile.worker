@@ -21,7 +21,10 @@ RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
       bash ca-certificates curl dnsutils git iputils-ping jq netcat-openbsd \
-      nmap openssh-client perl python3 procps whois masscan dirb; \
+      nmap openssh-client perl python3 python3-pip procps whois masscan dirb \
+      nikto whatweb hydra john socat tcpdump smbclient ldap-utils snmp \
+      proxychains4 sshpass wafw00f gobuster wfuzz sslscan testssl.sh \
+      dnsrecon dnsenum python3-impacket python3-paramiko python3-scapy; \
     rm -rf /var/lib/apt/lists/*; \
     groupadd -g 10001 exec; \
     useradd -u 10001 -g 10001 -d /home/exec -m -s /bin/bash exec; \
@@ -29,6 +32,11 @@ RUN set -eux; \
     chown -R 10001:10001 /workspace /home/exec; \
     find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 
+# Scripts and wordlists the prompts reference (e.g. /app/skills/api-recon/wordlists).
+COPY skills/ /app/skills/
+# Python libraries the usual recon/parse one-liners import; no pip at runtime.
+RUN pip3 install --no-cache-dir --break-system-packages \
+      requests beautifulsoup4 lxml pyyaml jinja2
 COPY --from=tools /out/ /usr/local/bin/
 COPY --from=tools /opt/sqlmap /opt/sqlmap
 COPY --from=tools /opt/nuclei-templates /opt/nuclei-templates
@@ -37,7 +45,12 @@ RUN chmod 0755 /usr/local/bin/artex-exec-wrap; \
     ln -s /opt/sqlmap/sqlmap.py /usr/local/bin/sqlmap; \
     nuclei -version >/dev/null; httpx -version >/dev/null; subfinder -version >/dev/null; \
     katana -version >/dev/null; ffuf -V >/dev/null; dalfox --version >/dev/null; sqlmap --version >/dev/null; \
-    test "$(nuclei -tl -silent -duc | wc -l)" -gt 10000
+    test "$(nuclei -tl -silent -duc | wc -l)" -gt 10000; \
+    for b in curl nmap nuclei httpx subfinder katana ffuf dalfox sqlmap nikto whatweb \
+             wafw00f hydra john socat masscan dirb proxychains4 sshpass gobuster \
+             wfuzz sslscan testssl.sh dnsrecon python3 jq; do \
+      command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }; done; \
+    test -f /app/skills/api-recon/wordlists/api.txt
 
 USER 10001:10001
 WORKDIR /workspace
