@@ -191,6 +191,16 @@ update_docker(){
   info "Building the panel and the sandbox images from this checkout…"
   "${COMPOSE_CMD[@]}" build artex artex-runner
   "${COMPOSE_CMD[@]}" --profile build-only build artex-worker artex-egress-proxy
+  # The agent's prompt names these tools and the skills wordlists; a silent build
+  # regression must stop here, not in a live task.
+  docker run --rm --entrypoint sh artex-worker:local -c '
+    for b in curl nmap nuclei httpx subfinder katana ffuf dalfox sqlmap nikto whatweb
+             wafw00f hydra john socat masscan dirb proxychains4 sshpass gobuster
+             wfuzz sslscan testssl.sh dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun
+             python3 jq; do
+      command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }
+    done
+    test -f /app/skills/api-recon/wordlists/api.txt' >/dev/null
   repair_forked_migrations
   info "Recreating artex and artex-runner (schema migrates automatically on restart)…"
   "${COMPOSE_CMD[@]}" up -d artex
