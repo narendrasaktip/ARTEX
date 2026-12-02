@@ -24,7 +24,7 @@ RUN set -eux; \
       nmap openssh-client perl python3 python3-pip procps whois masscan dirb \
       nikto whatweb hydra john socat tcpdump smbclient ldap-utils snmp \
       proxychains4 sshpass wafw00f gobuster wfuzz sslscan testssl.sh \
-      dnsrecon dnsenum python3-impacket python3-paramiko python3-scapy; \
+      dnsrecon dnsenum python3-impacket python3-paramiko python3-scapy libpcap0.8; \
     rm -rf /var/lib/apt/lists/*; \
     groupadd -g 10001 exec; \
     useradd -u 10001 -g 10001 -d /home/exec -m -s /bin/bash exec; \
@@ -36,7 +36,7 @@ RUN set -eux; \
 COPY skills/ /app/skills/
 # Python libraries the usual recon/parse one-liners import; no pip at runtime.
 RUN pip3 install --no-cache-dir --break-system-packages \
-      requests beautifulsoup4 lxml pyyaml jinja2
+      requests beautifulsoup4 lxml pyyaml jinja2 dirsearch==0.5.0 arjun==2.2.7
 COPY --from=tools /out/ /usr/local/bin/
 COPY --from=tools /opt/sqlmap /opt/sqlmap
 COPY --from=tools /opt/nuclei-templates /opt/nuclei-templates
@@ -44,11 +44,12 @@ COPY --from=wrap-build /out/artex-exec-wrap /usr/local/bin/artex-exec-wrap
 RUN chmod 0755 /usr/local/bin/artex-exec-wrap; \
     ln -s /opt/sqlmap/sqlmap.py /usr/local/bin/sqlmap; \
     nuclei -version >/dev/null; httpx -version >/dev/null; subfinder -version >/dev/null; \
+    dnsx -version >/dev/null; naabu -version >/dev/null; tlsx -version >/dev/null; cdncheck -version >/dev/null; \
     katana -version >/dev/null; ffuf -V >/dev/null; dalfox --version >/dev/null; sqlmap --version >/dev/null; \
     test "$(nuclei -tl -silent -duc | wc -l)" -gt 10000; \
     for b in curl nmap nuclei httpx subfinder katana ffuf dalfox sqlmap nikto whatweb \
              wafw00f hydra john socat masscan dirb proxychains4 sshpass gobuster \
-             wfuzz sslscan testssl.sh dnsrecon python3 jq; do \
+             wfuzz sslscan testssl.sh dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun python3 jq; do \
       command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }; done; \
     test -f /app/skills/api-recon/wordlists/api.txt
 

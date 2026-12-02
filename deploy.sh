@@ -184,7 +184,8 @@ done
 docker run --rm --entrypoint sh artex-worker:local -c '
   for b in curl nmap nuclei httpx subfinder katana ffuf dalfox sqlmap nikto whatweb
            wafw00f hydra john socat masscan dirb proxychains4 sshpass gobuster
-           wfuzz sslscan testssl.sh dnsrecon python3 jq; do
+           wfuzz sslscan testssl.sh dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun
+           python3 jq; do
     command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }
   done
   test -f /app/skills/api-recon/wordlists/api.txt' >/dev/null
