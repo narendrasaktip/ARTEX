@@ -64,6 +64,13 @@ fi
 printf '%s\n' "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu ${UBUNTU_CODENAME:-$VERSION_CODENAME} stable" > /etc/apt/sources.list.d/docker.list
 apt-get update
 apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+# Ubuntu's host resolver is the systemd-resolved stub at 127.0.0.53, which is
+# unreachable from a container netns; Docker would hand it to every container
+# and DNS fails. Pin a real upstream so containers resolve names at all.
+install -d -m 0755 /etc/docker
+if [[ ! -f /etc/docker/daemon.json ]]; then
+  printf '%s\n' '{"dns":["1.1.1.1","8.8.8.8"]}' > /etc/docker/daemon.json
+fi
 systemctl enable --now docker
 
 # Do not enable UFW automatically: a cloud provider or existing SSH rule could be required.
