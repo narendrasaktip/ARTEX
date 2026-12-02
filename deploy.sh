@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+# Deploy ARTEX on Ubuntu 22.04/24.04. Public HTTP is insecure.
+# Usage: ./deploy.sh --domain artex.example.com [--email admin@example.com] [--repo https://github.com/BaaRai/ARTEX.git]
+set -Eeuo pipefail
+
+APP_DIR=${APP_DIR:-/opt/artex}
+REPO_URL=${ARTEX_REPO:-https://github.com/narendrasaktip/ARTEX.git}
+DOMAIN=""
+EMAIL=""
+IP_MODE=0
+
+usage() {
+  cat <<'EOF'
+Usage: sudo ./deploy.sh --domain artex.example.com [options]
+       sudo ./deploy.sh --ip [options]
+
+Options:
+  --domain DOMAIN   Public DNS name already pointing to this VPS.
+  --ip              Serve through the VPS public IP on port 8787 over HTTP. No TLS.
+  --email EMAIL     Let's Encrypt contact email; only valid with --domain.
+  --repo URL        ARTEX Git repository. Default: narendrasaktip/ARTEX.
+  --help            Show this help.
+
+The script installs Docker, deploys /opt/artex, creates a private .env, starts
+ARTEX on localhost, then configures Caddy. It never publishes ports 8787,
+8788, or 5432 publicly. --ip is for temporary/testing access only; use a domain
+for production because IP mode has no HTTPS. Docker may bypass UFW; use a cloud firewall or VPN.
+EOF
+}
+
+while (($#)); do
+  case "$1" in
+    --domain) DOMAIN=${2:?missing domain}; shift 2 ;;
+    --ip) IP_MODE=1; shift ;;
+    --email) EMAIL=${2:?missing email}; shift 2 ;;
+    --repo) REPO_URL=${2:?missing repository URL}; shift 2 ;;
+    --help) usage; exit 0 ;;
+    *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+[[ ${EUID:-$(id -u)} -eq 0 ]] || { echo 'Run with sudo.' >&2; exit 1; }
+if ((IP_MODE)); then
+  [[ -z "$DOMAIN" && -z "$EMAIL" ]] || { echo '--ip cannot be combined with --domain or --email.' >&2; exit 2; }
+else
+  [[ -n "$DOMAIN" ]] || { echo 'Use --domain for HTTPS or explicitly use --ip for temporary HTTP access.' >&2; exit 2; }
+  [[ "$DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || { echo 'Invalid domain.' >&2; exit 2; }
+  [[ -z "$EMAIL" || "$EMAIL" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$ ]] || { echo 'Invalid email.' >&2; exit 2; }
+fi
+[[ -f /etc/os-release ]] && . /etc/os-release
+[[ ${ID:-} == ubuntu ]] || { echo 'Ubuntu required.' >&2; exit 1; }
+umajor=${VERSION_ID%%.*}
+[[ $umajor =~ ^[0-9]+$ && $umajor -ge 22 ]] || { echo 'Ubuntu 22.04+ required.' >&2; exit 1; }
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y ca-certificates curl git gnupg ufw openssl
+
+install -m 0755 -d /etc/apt/keyrings
+if [[ ! -f /etc/apt/keyrings/docker.gpg ]]; then
+  curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+  chmod a+r /etc/apt/keyrings/docker.gpg
+fi
+printf '%s\n' "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu ${UBUNTU_CODENAME:-$VERSION_CODENAME} stable" > /etc/apt/sources.list.d/docker.list
+apt-get update
+apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+systemctl enable --now docker
+
+# Do not enable UFW automatically: a cloud provider or existing SSH rule could be required.
+ufw allow OpenSSH
+ufw allow 80/tcp
+ufw allow 443/tcp
+
+if [[ -e "$APP_DIR/.git" ]]; then
+  echo "Using existing checkout: $(git -C "$APP_DIR" rev-parse HEAD)"
+else
+  [[ ! -e "$APP_DIR" ]] || { echo "$APP_DIR exists and is not a Git checkout; aborting." >&2; exit 1; }
+  git clone "$REPO_URL" "$APP_DIR"
+fi
+
+cd "$APP_DIR"
+[[ -f docker-compose.yml && -f .env.example ]] || { echo 'Repository lacks expected Docker deployment files.' >&2; exit 1; }
+
+if [[ ! -f .env ]]; then
+  cp .env.example .env
+  password=$(openssl rand -base64 36 | tr -d '\n' | sed 's/[\\/&]/\\&/g')
+  sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=${password}/" .env
+  unset password
+fi
+chmod 600 .env
+
+set_env() {
+  local key=$1 value=$2 escaped
+  escaped=$(printf '%s' "$value" | sed 's/[\\/&]/\\&/g')
+  if grep -q "^${key}=" .env; then
+    sed -i "s/^${key}=.*/${key}=${escaped}/" .env
+  else
+    printf '%s=%s\n' "$key" "$value" >> .env
+  fi
+}
+# Keep the panel and runner on the same persistent secret across redeploys.
+if ! grep -Eq '^ARTEX_RUNNER_TOKEN=.+$' .env || grep -Eq "^ARTEX_RUNNER_TOKEN=(\"\"|''|[[:space:]]*)([[:space:]]*#.*)?$" .env; then
+  set_env ARTEX_RUNNER_TOKEN "$(openssl rand -hex 32)"
+fi
+if ((IP_MODE)); then
+  set_env ARTEX_BIND_ADDR 0.0.0.0
+else
+  set_env ARTEX_BIND_ADDR 127.0.0.1
+fi
+set_env ARTEX_TRUSTED_PROXIES '127.0.0.1/32,::1/128'
+set_env ARTEX_UNTRUSTED_BOUNDARY 1
+set_env ARTEX_NOISE_PROFILE quiet
+
+print_setup_token() {
+  local token
+  token=$(sed -nE 's/.*Setup token for the \/setup page: ([0-9a-f]+)[[:space:]]*$/\1/p' | tail -n 1)
+  if [[ -n "$token" ]]; then
+    printf '\nSetup token: %s\n' "$token"
+    echo 'WARNING: This token can claim the administrator account. Keep it private.'
+  else
+    echo 'No new setup token found. Admin may already be configured.'
+    echo 'Inspect locally if needed: docker compose logs artex'
+  fi
+}
+
+if ((!IP_MODE)); then
+# Preserve existing proxy configuration. A fresh package installs its own default.
+if [[ -e /etc/caddy/Caddyfile ]] && ! grep -q '^# ARTEX managed configuration$' /etc/caddy/Caddyfile; then
+  echo 'Existing Caddy configuration detected; refusing to overwrite it.' >&2
+  exit 1
+fi
+apt-get install -y debian-keyring debian-archive-keyring apt-transport-https
+if [[ ! -f /usr/share/keyrings/caddy-stable-archive-keyring.gpg ]]; then
+  curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+  chmod a+r /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+fi
+curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > /etc/apt/sources.list.d/caddy-stable.list
+apt-get update
+apt-get install -y caddy
+
+if [[ -n "$EMAIL" ]]; then
+  cat > /etc/caddy/Caddyfile <<EOF
+# ARTEX managed configuration
+{
+    email ${EMAIL}
+}
+
+${DOMAIN} {
+    reverse_proxy 127.0.0.1:8787
+}
+EOF
+else
+  cat > /etc/caddy/Caddyfile <<EOF
+# ARTEX managed configuration
+${DOMAIN} {
+    reverse_proxy 127.0.0.1:8787
+}
+EOF
+fi
+caddy validate --config /etc/caddy/Caddyfile
+fi
+
+mkdir -p data keys
+chmod 700 keys
+docker compose config --quiet
+# The worker and egress-proxy images sit behind the build-only profile, so a
+# plain build skips them and the runner fails with "No such image".
+docker compose build --pull artex artex-runner
+docker compose --profile build-only build --pull artex-worker artex-egress-proxy
+for image in artex:local artex-runner:local artex-worker:local artex-egress-proxy:local; do
+  docker image inspect "$image" >/dev/null 2>&1 || { echo "Image $image missing after build." >&2; exit 1; }
+done
+# A fork migration once occupied version 0024, which upstream later shipped as
+# its own 0024. The server refuses to start when an applied version's file name
+# changed, so forget that range and let the (idempotent) files reapply.
+repair_forked_migrations() {
+  docker compose up -d postgres
+  for _ in {1..30}; do
+    docker compose exec -T postgres sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"' >/dev/null 2>&1 && break
+    sleep 2
+  done
+  docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version    INTEGER PRIMARY KEY,
+    name       TEXT,
+    checksum   TEXT,
+    applied_at TIMESTAMPTZ DEFAULT now()
+);
+DELETE FROM schema_migrations
+WHERE version >= 24
+  AND EXISTS (SELECT 1 FROM schema_migrations WHERE version = 24 AND name = '0024_task_workers.sql');
+SQL
+}
+repair_forked_migrations
+
+deploy_started=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+docker compose up -d
+
+for _ in {1..30}; do
+  if curl --fail --silent --show-error http://127.0.0.1:8787/api/health >/dev/null; then
+    if ((!IP_MODE)); then
+      systemctl enable --now caddy
+      systemctl reload caddy
+    fi
+    echo
+    if ((IP_MODE)); then
+      echo "ARTEX ready: http://<VPS_PUBLIC_IP>:8787/"
+      echo "WARNING: HTTP exposes credentials. Restrict access with a cloud firewall or VPN."
+    else
+      echo "ARTEX ready: https://${DOMAIN}"
+    fi
+    echo "Complete first-time administrator setup in the browser."
+    docker compose logs --no-color --since "$deploy_started" artex 2>&1 | print_setup_token
+    echo "Status: cd ${APP_DIR} && docker compose ps"
+    exit 0
+  fi
+  sleep 2
+done
+
+echo 'ARTEX did not become healthy. Inspect: cd /opt/artex && docker compose logs --tail=200 artex' >&2
+exit 1

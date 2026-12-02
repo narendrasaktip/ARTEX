@@ -127,6 +127,27 @@ detect_compose(){
   return 1
 }
 
+# A fork migration once occupied version 0024, which upstream later shipped as
+# its own 0024. The server refuses to start when an applied version's file name
+# changed, so forget that range and let the (idempotent) files reapply.
+repair_forked_migrations(){
+  "${COMPOSE_CMD[@]}" up -d postgres
+  for _ in {1..30}; do
+    "${COMPOSE_CMD[@]}" exec -T postgres sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"' >/dev/null 2>&1 && break
+    sleep 2
+  done
+  "${COMPOSE_CMD[@]}" exec -T postgres sh -c 'psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version    INTEGER PRIMARY KEY,
+    name       TEXT,
+    checksum   TEXT,
+    applied_at TIMESTAMPTZ DEFAULT now()
+);
+DELETE FROM schema_migrations
+WHERE version >= 24
+  AND EXISTS (SELECT 1 FROM schema_migrations WHERE version = 24 AND name = '0024_task_workers.sql');
+SQL
+}
 # ── (1) Docker update ───────────────────────────────
 update_docker(){
   command -v docker >/dev/null 2>&1 \
@@ -147,6 +168,7 @@ update_docker(){
   info "Building the panel and the sandbox images from this checkout…"
   "${COMPOSE_CMD[@]}" build artex artex-runner
   "${COMPOSE_CMD[@]}" --profile build-only build artex-worker artex-egress-proxy
+  repair_forked_migrations
   info "Recreating artex and artex-runner (schema migrates automatically on restart)…"
   "${COMPOSE_CMD[@]}" up -d artex
   ok "Update complete → http://localhost:8787"
