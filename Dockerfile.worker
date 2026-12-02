@@ -10,12 +10,18 @@ ARG TARGETOS=linux
 ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/artex-exec-wrap ./cmd/artex-exec-wrap
 
+# Same pinned recon tool set as the panel image; the script owns the versions and
+# checksums, so an agent in the sandbox sees the tools its prompt names.
+FROM --platform=$BUILDPLATFORM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS tools
+ARG TARGETARCH
+COPY scripts/install-recon-tools.sh /tmp/install-recon-tools.sh
+RUN sh /tmp/install-recon-tools.sh
 FROM debian:bookworm-slim
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
       bash ca-certificates curl dnsutils git iputils-ping jq netcat-openbsd \
-      nmap openssh-client perl python3 procps; \
+      nmap openssh-client perl python3 procps whois masscan dirb; \
     rm -rf /var/lib/apt/lists/*; \
     groupadd -g 10001 exec; \
     useradd -u 10001 -g 10001 -d /home/exec -m -s /bin/bash exec; \
@@ -23,12 +29,21 @@ RUN set -eux; \
     chown -R 10001:10001 /workspace /home/exec; \
     find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 
+COPY --from=tools /out/ /usr/local/bin/
+COPY --from=tools /opt/sqlmap /opt/sqlmap
+COPY --from=tools /opt/nuclei-templates /opt/nuclei-templates
 COPY --from=wrap-build /out/artex-exec-wrap /usr/local/bin/artex-exec-wrap
-RUN chmod 0755 /usr/local/bin/artex-exec-wrap
+RUN chmod 0755 /usr/local/bin/artex-exec-wrap; \
+    ln -s /opt/sqlmap/sqlmap.py /usr/local/bin/sqlmap; \
+    nuclei -version >/dev/null; httpx -version >/dev/null; subfinder -version >/dev/null; \
+    katana -version >/dev/null; ffuf -V >/dev/null; dalfox --version >/dev/null; sqlmap --version >/dev/null; \
+    test "$(nuclei -tl -silent -duc | wc -l)" -gt 10000
 
 USER 10001:10001
 WORKDIR /workspace
 ENV HOME=/home/exec \
     LANG=C.UTF-8 \
-    TERM=xterm
+    TERM=xterm \
+    NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates \
+    DISABLE_NUCLEI_TEMPLATES_PUBLIC_DOWNLOAD=true
 CMD ["sleep", "infinity"]
