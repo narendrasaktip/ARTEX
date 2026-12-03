@@ -1703,11 +1703,11 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
                       )}
                     </div>
                     {role === "worker" && rotation && rotation.members.length > 0 && (
-                      <div className="mx-2 mb-1 overflow-hidden rounded-lg border bg-muted/20">
-                        <div className="flex flex-wrap items-center gap-1.5 border-b bg-muted/40 px-2.5 py-1.5 font-medium">
+                      <div className="mx-2 mb-1 overflow-hidden rounded-md border bg-muted/20 text-[11px] leading-tight">
+                        <div className="flex flex-wrap items-center gap-1 border-b bg-muted/40 px-2 py-1 text-[10px] font-medium">
                           <span
                             className={cn(
-                              "size-2 shrink-0 rounded-full",
+                              "size-1.5 shrink-0 rounded-full",
                               rotation.proof.ok
                                 ? "bg-emerald-500"
                                 : rotation.rotate
@@ -1716,7 +1716,7 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
                             )}
                           />
                           <span>{t("Round-robin")}</span>
-                          <Badge variant={rotation.rotate ? "secondary" : "outline"} className="text-[10px]">
+                          <Badge variant={rotation.rotate ? "secondary" : "outline"} className="h-4 px-1 text-[9px]">
                             {rotation.rotate ? t("On") : t("Off")}
                           </Badge>
                           <span className="text-muted-foreground">
@@ -1733,116 +1733,127 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
                             </span>
                           )}
                         </div>
-                        <div className="space-y-2 p-2.5">
-                          <div className="grid gap-1">
+                        <div className="space-y-1.5 p-2">
+                          <div className="grid gap-0.5">
                             {rotation.proof.profiles.length === 0 ? (
                               <p className="text-muted-foreground">{t("No worker calls recorded yet.")}</p>
                             ) : (
                               (() => {
                                 const max = Math.max(1, ...rotation.proof.profiles.map((p) => p.calls));
                                 return rotation.proof.profiles.map((p) => (
-                                  <div key={p.profile_name} className="flex items-center gap-2">
-                                    <span className="w-28 shrink-0 truncate">{p.profile_name || t("unknown")}</span>
-                                    <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
+                                  <div
+                                    key={p.profile_name}
+                                    className="grid grid-cols-[minmax(0,7rem)_minmax(0,1fr)_1.75rem] items-center gap-x-1.5"
+                                  >
+                                    <span className="truncate">{p.profile_name || t("unknown")}</span>
+                                    <span className="h-1 overflow-hidden rounded-full bg-muted">
                                       <span
                                         className="block h-full rounded-full bg-primary/70"
                                         style={{ width: `${Math.max(4, (p.calls / max) * 100)}%` }}
                                       />
                                     </span>
-                                    <span className="w-8 text-right text-muted-foreground tabular-nums">{p.calls}</span>
+                                    <span className="text-right text-muted-foreground tabular-nums">{p.calls}</span>
                                   </div>
                                 ));
                               })()
                             )}
                           </div>
                           {rotation.slots.length > 0 && (
-                            <div className="grid gap-1 border-t pt-2">
-                              <span className="font-medium text-muted-foreground">{t("Worker slot → profile")}</span>
-                              {rotation.slots.map((sl) => {
-                                const label = sl.pinned_name || sl.latest_profile;
-                                const ok = !sl.pinned_profile || sl.latest_profile === sl.pinned_name;
-                                return (
-                                  <div key={sl.slot} className="flex items-center gap-2">
-                                    <span className="w-14 shrink-0 font-mono">{sl.slot}</span>
-                                    <span
-                                      className={cn(
-                                        "size-1.5 shrink-0 rounded-full",
-                                        ok ? "bg-emerald-500" : "bg-destructive",
-                                      )}
-                                    />
-                                    <span className="min-w-0 flex-1 truncate">{label || t("none")}</span>
-                                    <span className="text-muted-foreground tabular-nums">{sl.calls}</span>
-                                  </div>
-                                );
-                              })}
+                            <div className="border-t pt-1.5">
+                              <span className="text-[10px] font-medium text-muted-foreground">
+                                {t("Worker slot → profile")}
+                              </span>
+                              <div className="mt-0.5 grid grid-cols-[3.5rem_0.5rem_minmax(0,1fr)_1.75rem] items-center gap-x-1.5 gap-y-0.5">
+                                {rotation.slots.map((sl) => {
+                                  const label = sl.pinned_name || sl.latest_profile;
+                                  const ok = !sl.pinned_profile || sl.latest_profile === sl.pinned_name;
+                                  return (
+                                    <React.Fragment key={sl.slot}>
+                                      <span className="truncate font-mono">{sl.slot}</span>
+                                      <span
+                                        className={cn(
+                                          "size-1.5 rounded-full",
+                                          ok ? "bg-emerald-500" : "bg-destructive",
+                                        )}
+                                      />
+                                      <span className="truncate">{label || t("none")}</span>
+                                      <span className="text-right text-muted-foreground tabular-nums">{sl.calls}</span>
+                                    </React.Fragment>
+                                  );
+                                })}
+                              </div>
                             </div>
                           )}
                           {rotation.running_intents.length > 0 && (
-                            <div className="grid gap-1 border-t pt-2">
-                              <span className="font-medium text-muted-foreground">{t("Running intents")}</span>
-                              {rotation.running_intents.map((ri) => (
-                                <div key={ri.intent_id} className="flex items-center gap-2">
-                                  <span className="w-14 shrink-0 font-mono">{`#${ri.intent_id}`}</span>
-                                  <span className="w-14 shrink-0 text-muted-foreground">{ri.worker_slot}</span>
-                                  <span className="min-w-0 flex-1 truncate">{ri.profile_name || t("unknown")}</span>
-                                  <span
-                                    className="size-1.5 shrink-0 rounded-full bg-emerald-500"
-                                    title={ri.profile_name}
-                                  />
-                                </div>
-                              ))}
+                            <div className="border-t pt-1.5">
+                              <span className="text-[10px] font-medium text-muted-foreground">
+                                {t("Running intents")}
+                              </span>
+                              <div className="mt-0.5 grid grid-cols-[3.5rem_3.5rem_minmax(0,1fr)_0.5rem] items-center gap-x-1.5 gap-y-0.5">
+                                {rotation.running_intents.map((ri) => (
+                                  <React.Fragment key={ri.intent_id}>
+                                    <span className="truncate font-mono">{`#${ri.intent_id}`}</span>
+                                    <span className="truncate text-muted-foreground">{ri.worker_slot}</span>
+                                    <span className="truncate">{ri.profile_name || t("unknown")}</span>
+                                    <span className="size-1.5 rounded-full bg-emerald-500" title={ri.profile_name} />
+                                  </React.Fragment>
+                                ))}
+                              </div>
                             </div>
                           )}
                           {rotation.recent_calls.length > 0 && (
-                            <div className="grid gap-1 border-t pt-2">
-                              <span className="font-medium text-muted-foreground">{t("Recent calls")}</span>
-                              {rotation.recent_calls.map((call, i) => (
-                                <div key={`${call.ts}-${i}`} className="flex items-center gap-2">
-                                  <span className="w-10 shrink-0 text-muted-foreground tabular-nums">
-                                    {new Date(call.ts).toLocaleTimeString(intlLocale, {
-                                      hour: "2-digit",
-                                      minute: "2-digit",
-                                      second: "2-digit",
-                                    })}
-                                  </span>
-                                  <span className="w-14 shrink-0 font-mono text-muted-foreground">
-                                    {call.worker_slot}
-                                  </span>
-                                  <span className="min-w-0 flex-1 truncate">{call.profile_name || t("unknown")}</span>
-                                  <span className="hidden min-w-0 max-w-24 truncate text-muted-foreground sm:block">
-                                    {call.model}
-                                  </span>
-                                  <span
-                                    className={cn(
-                                      "size-1.5 shrink-0 rounded-full",
-                                      call.status === "error" ? "bg-destructive" : "bg-emerald-500",
-                                    )}
-                                    title={call.status}
-                                  />
-                                </div>
-                              ))}
+                            <div className="border-t pt-1.5">
+                              <span className="text-[10px] font-medium text-muted-foreground">{t("Recent calls")}</span>
+                              <div className="mt-0.5 grid grid-cols-[4rem_3.5rem_minmax(0,1fr)_0.5rem] items-center gap-x-1.5 gap-y-0.5">
+                                {rotation.recent_calls.map((call, i) => (
+                                  <React.Fragment key={`${call.ts}-${i}`}>
+                                    <span className="text-muted-foreground tabular-nums">
+                                      {new Date(call.ts).toLocaleTimeString(intlLocale, {
+                                        hour: "2-digit",
+                                        minute: "2-digit",
+                                        second: "2-digit",
+                                      })}
+                                    </span>
+                                    <span className="truncate font-mono text-muted-foreground">{call.worker_slot}</span>
+                                    <span className="truncate" title={call.model}>
+                                      {call.profile_name || t("unknown")}
+                                    </span>
+                                    <span
+                                      className={cn(
+                                        "size-1.5 rounded-full",
+                                        call.status === "error" ? "bg-destructive" : "bg-emerald-500",
+                                      )}
+                                      title={call.status}
+                                    />
+                                  </React.Fragment>
+                                ))}
+                              </div>
                             </div>
                           )}
                           {rotation.fact_profiles.length > 0 && (
-                            <div className="grid gap-1 border-t pt-2">
-                              <span className="font-medium text-muted-foreground">{t("Recent fact runs")}</span>
-                              {rotation.fact_profiles.map((fp) => (
-                                <div key={fp.fact_id} className="flex items-center gap-2">
-                                  <span className="w-14 shrink-0 font-mono">{`Fact#${fp.fact_id}`}</span>
-                                  <span className="w-14 shrink-0 text-muted-foreground">{fp.worker_slot}</span>
-                                  <span className="min-w-0 flex-1 truncate">{fp.profile_name || t("unknown")}</span>
-                                  <span className="text-muted-foreground tabular-nums">
-                                    {new Date(fp.ts).toLocaleTimeString(intlLocale, {
-                                      hour: "2-digit",
-                                      minute: "2-digit",
-                                    })}
-                                  </span>
-                                </div>
-                              ))}
+                            <div className="border-t pt-1.5">
+                              <span className="text-[10px] font-medium text-muted-foreground">
+                                {t("Recent fact runs")}
+                              </span>
+                              <div className="mt-0.5 grid grid-cols-[3.5rem_3.5rem_minmax(0,1fr)_2.5rem] items-center gap-x-1.5 gap-y-0.5">
+                                {rotation.fact_profiles.map((fp) => (
+                                  <React.Fragment key={fp.fact_id}>
+                                    <span className="truncate font-mono">{`Fact#${fp.fact_id}`}</span>
+                                    <span className="truncate text-muted-foreground">{fp.worker_slot}</span>
+                                    <span className="truncate">{fp.profile_name || t("unknown")}</span>
+                                    <span className="text-right text-muted-foreground tabular-nums">
+                                      {new Date(fp.ts).toLocaleTimeString(intlLocale, {
+                                        hour: "2-digit",
+                                        minute: "2-digit",
+                                      })}
+                                    </span>
+                                  </React.Fragment>
+                                ))}
+                              </div>
                             </div>
                           )}
                           {rotation.proof.reason && (
-                            <p className="border-t pt-2 text-muted-foreground">{rotation.proof.reason}</p>
+                            <p className="border-t pt-1.5 text-muted-foreground">{rotation.proof.reason}</p>
                           )}
                         </div>
                       </div>
