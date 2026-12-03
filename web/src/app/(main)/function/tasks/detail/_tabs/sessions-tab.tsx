@@ -1759,9 +1759,8 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
                             <div className="grid gap-1 border-t pt-2">
                               <span className="font-medium text-muted-foreground">{t("Worker slot → profile")}</span>
                               {rotation.slots.map((sl) => {
-                                const used = rotation.proof.slot_profiles.find((p) => p.worker_slot === sl.slot);
-                                const label = sl.pinned_name || used?.profile_name;
-                                const ok = !sl.pinned_profile || used?.profile_name === sl.pinned_name;
+                                const label = sl.pinned_name || sl.latest_profile;
+                                const ok = !sl.pinned_profile || sl.latest_profile === sl.pinned_name;
                                 return (
                                   <div key={sl.slot} className="flex items-center gap-2">
                                     <span className="w-14 shrink-0 font-mono">{sl.slot}</span>
@@ -1776,6 +1775,22 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
                                   </div>
                                 );
                               })}
+                            </div>
+                          )}
+                          {rotation.running_intents.length > 0 && (
+                            <div className="grid gap-1 border-t pt-2">
+                              <span className="font-medium text-muted-foreground">{t("Running intents")}</span>
+                              {rotation.running_intents.map((ri) => (
+                                <div key={ri.intent_id} className="flex items-center gap-2">
+                                  <span className="w-14 shrink-0 font-mono">{`#${ri.intent_id}`}</span>
+                                  <span className="w-14 shrink-0 text-muted-foreground">{ri.worker_slot}</span>
+                                  <span className="min-w-0 flex-1 truncate">{ri.profile_name || t("unknown")}</span>
+                                  <span
+                                    className="size-1.5 shrink-0 rounded-full bg-emerald-500"
+                                    title={ri.profile_name}
+                                  />
+                                </div>
+                              ))}
                             </div>
                           )}
                           {rotation.recent_calls.length > 0 && (

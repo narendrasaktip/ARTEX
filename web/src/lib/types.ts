@@ -737,6 +737,7 @@ export interface TaskRotationSlot {
   slot: string;
   pinned_profile?: string;
   pinned_name?: string;
+  latest_profile?: string;
   calls: number;
   distinct_profiles: number;
 }
@@ -756,6 +757,12 @@ export interface TaskRotationFactProfile {
   profile_name: string;
   ts: string;
 }
+export interface TaskRotationIntentProfile {
+  intent_id: number;
+  worker_slot: string;
+  profile_name: string;
+  ts: string;
+}
 export interface TaskRotationCall {
   ts: string;
   worker_slot: string;
@@ -770,6 +777,7 @@ export interface TaskRotationState {
   slots: TaskRotationSlot[];
   proof: TaskRotationProof;
   fact_profiles: TaskRotationFactProfile[];
+  running_intents: TaskRotationIntentProfile[];
   recent_calls: TaskRotationCall[];
 }
 

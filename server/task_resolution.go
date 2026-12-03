@@ -139,6 +139,7 @@ type taskRotationSlot struct {
 	Slot          string `json:"slot"`
 	PinnedProfile string `json:"pinned_profile,omitempty"` // task-chain pin, empty under global rotation
 	PinnedName    string `json:"pinned_name,omitempty"`
+	LatestProfile string `json:"latest_profile,omitempty"` // profile of the slot's newest call
 	Calls         int    `json:"calls"`
 	Distinct      int    `json:"distinct_profiles"`
 }
@@ -156,13 +157,14 @@ type taskRotationProof struct {
 
 // taskRotationState is the GET /api/tasks/{id}/llm/rotation body.
 type taskRotationState struct {
-	Rotate       bool                 `json:"rotate"`
-	Source       string               `json:"source"` // task_chain | global_pool | off
-	Members      []taskRotationMember `json:"members"`
-	Slots        []taskRotationSlot   `json:"slots"`
-	Proof        taskRotationProof    `json:"proof"`
-	FactProfiles []db.LLMFactProfile  `json:"fact_profiles"`
-	RecentCalls  []db.LLMSlotCall     `json:"recent_calls"`
+	Rotate         bool                  `json:"rotate"`
+	Source         string                `json:"source"` // task_chain | global_pool | off
+	Members        []taskRotationMember  `json:"members"`
+	Slots          []taskRotationSlot    `json:"slots"`
+	Proof          taskRotationProof     `json:"proof"`
+	FactProfiles   []db.LLMFactProfile   `json:"fact_profiles"`
+	RunningIntents []db.LLMIntentProfile `json:"running_intents"`
+	RecentCalls    []db.LLMSlotCall      `json:"recent_calls"`
 }
 
 // taskLLMRotationHandler proves whether profile rotation is configured and,
@@ -180,7 +182,7 @@ func (s *Server) taskLLMRotationHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	state := t.llmStateSnapshot()
-	out := taskRotationState{Rotate: state.Rotate, Members: []taskRotationMember{}, Slots: []taskRotationSlot{}, FactProfiles: []db.LLMFactProfile{}, RecentCalls: []db.LLMSlotCall{}}
+	out := taskRotationState{Rotate: state.Rotate, Members: []taskRotationMember{}, Slots: []taskRotationSlot{}, FactProfiles: []db.LLMFactProfile{}, RunningIntents: []db.LLMIntentProfile{}, RecentCalls: []db.LLMSlotCall{}}
 	out.Proof.Profiles = []db.LLMProfileCount{}
 	out.Proof.SlotProfiles = []db.LLMSlotProfile{}
 
@@ -268,8 +270,14 @@ func (s *Server) taskLLMRotationHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	out.FactProfiles = facts
-	if len(calls) > 30 {
-		calls = calls[:30]
+	running, err := s.m.pg.RunningIntentProfiles(t.ID, t.ExpID, 50)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out.RunningIntents = running
+	if len(calls) > 5 {
+		calls = calls[:5]
 	}
 	out.RecentCalls = calls
 	out.Proof.Profiles = counts
@@ -279,12 +287,18 @@ func (s *Server) taskLLMRotationHandler(w http.ResponseWriter, r *http.Request) 
 		out.Proof.Calls += c.Calls
 	}
 	out.Proof.DistinctProfiles = len(counts)
+	latest, err := s.m.pg.LatestTaskSlotProfiles(t.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	perSlot := map[string]int{}
 	for _, sp := range bySlot {
 		perSlot[sp.WorkerSlot]++
 	}
 	for i := range out.Slots {
 		out.Slots[i].Distinct = perSlot[out.Slots[i].Slot]
+		out.Slots[i].LatestProfile = latest[out.Slots[i].Slot]
 		for _, sp := range bySlot {
 			if sp.WorkerSlot == out.Slots[i].Slot {
 				out.Slots[i].Calls += sp.Calls

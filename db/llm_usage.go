@@ -428,6 +428,47 @@ type LLMFactProfile struct {
 	Ts          time.Time `json:"ts"`
 }
 
+// LLMIntentProfile is the profile a running intent's worker slot is using right
+// now (nearest preceding call of the same slot), for the live rotation view.
+type LLMIntentProfile struct {
+	IntentID    int64     `json:"intent_id"`
+	WorkerSlot  string    `json:"worker_slot"`
+	ProfileName string    `json:"profile_name"`
+	Ts          time.Time `json:"ts"`
+}
+
+// RunningIntentProfiles maps a task's running intents to the profile their
+// worker slot is currently using, so the panel can show the live slot→profile
+// mapping as round-robin rotates it. Intents without a worker slot are skipped.
+func (d *DB) RunningIntentProfiles(taskID string, explorationID int64, limit int) ([]LLMIntentProfile, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := d.Query(`
+		SELECT n.id, n.owner, COALESCE(u.profile_name,''), COALESCE(u.ts, n.created_at)
+		FROM exploration_nodes n
+		LEFT JOIN LATERAL (
+			SELECT profile_name, ts FROM llm_usage c
+			WHERE c.task_id=$1 AND c.worker_slot=n.owner
+			ORDER BY c.ts DESC LIMIT 1
+		) u ON true
+		WHERE n.exploration_id=$2 AND n.kind='intent' AND n.state='running' AND n.owner LIKE 'work#%'
+		ORDER BY n.id DESC LIMIT $3`, taskID, explorationID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []LLMIntentProfile{}
+	for rows.Next() {
+		var p LLMIntentProfile
+		if err := rows.Scan(&p.IntentID, &p.WorkerSlot, &p.ProfileName, &p.Ts); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 // RecentTaskFactProfiles maps a task's newest facts to the profile their worker
 // slot used just before the fact was written. Facts owned by the planner have no
 // worker slot and are skipped. Newest first, bounded.
@@ -483,6 +524,29 @@ ORDER BY id DESC LIMIT $2`, taskID, limit)
 			return nil, err
 		}
 		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// LatestTaskSlotProfiles is the profile each worker slot used on its most recent
+// call, so the slot view tracks live rotation instead of the all-time favourite.
+func (d *DB) LatestTaskSlotProfiles(taskID string) (map[string]string, error) {
+	rows, err := d.Query(`
+SELECT DISTINCT ON (worker_slot) worker_slot, COALESCE(profile_name,'')
+FROM llm_usage
+WHERE task_id=$1 AND worker_slot IS NOT NULL
+ORDER BY worker_slot, id DESC`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var slot, profile string
+		if err := rows.Scan(&slot, &profile); err != nil {
+			return nil, err
+		}
+		out[slot] = profile
 	}
 	return out, rows.Err()
 }

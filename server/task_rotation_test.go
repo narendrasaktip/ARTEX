@@ -54,6 +54,18 @@ func TestTaskLLMRotationProof(t *testing.T) {
 		}
 	}
 
+	// One running intent on work#1, one finished intent that must be skipped.
+	var runningID, doneID int64
+	if err := pg.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,state,owner) VALUES($1,'intent','running','work#1') RETURNING id`, task.ExpID).Scan(&runningID); err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,state,owner) VALUES($1,'intent','done','work#2') RETURNING id`, task.ExpID).Scan(&doneID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pg.Exec(`DELETE FROM exploration_nodes WHERE id = ANY($1)`, []int64{runningID, doneID})
+	})
+
 	r := httptest.NewRequest("GET", "/", nil)
 	r.SetPathValue("id", task.ID)
 	w := httptest.NewRecorder()
@@ -79,6 +91,13 @@ func TestTaskLLMRotationProof(t *testing.T) {
 	}
 	if len(got.RecentCalls) != 3 || got.RecentCalls[0].ProfileName != "rot-a" || got.RecentCalls[0].WorkerSlot != "work#1" {
 		t.Fatalf("recent calls=%+v", got.RecentCalls)
+	}
+	if len(got.RunningIntents) != 1 || got.RunningIntents[0].IntentID != runningID || got.RunningIntents[0].ProfileName != "rot-a" {
+		t.Fatalf("running intents=%+v", got.RunningIntents)
+	}
+	// Slot label must follow the newest call, not the all-time favourite.
+	if got.Slots[0].LatestProfile != "rot-a" || got.Slots[1].LatestProfile != "rot-b" {
+		t.Fatalf("latest profiles=%q,%q", got.Slots[0].LatestProfile, got.Slots[1].LatestProfile)
 	}
 }
 
@@ -110,7 +129,9 @@ func TestTaskLLMRotationOffIsNotOK(t *testing.T) {
 		_, _ = pg.Exec(`DELETE FROM llm_profiles WHERE id=$1`, pid)
 		pg.Close()
 	})
-	_ = pg.InsertLLMUsage(&db.LLMUsage{TaskID: task.ID, Worker: "worker", WorkerSlot: "work#1", ProfileName: "rot-off", Status: "ok"})
+	for i := 0; i < 7; i++ {
+		_ = pg.InsertLLMUsage(&db.LLMUsage{TaskID: task.ID, Worker: "worker", WorkerSlot: "work#1", ProfileName: "rot-off", Status: "ok"})
+	}
 
 	r := httptest.NewRequest("GET", "/", nil)
 	r.SetPathValue("id", task.ID)
@@ -122,5 +143,9 @@ func TestTaskLLMRotationOffIsNotOK(t *testing.T) {
 	}
 	if got.Rotate || got.Proof.OK {
 		t.Fatalf("rotate=%v proof=%+v", got.Rotate, got.Proof)
+	}
+	// Recent calls are capped at 5 even though 7 were recorded.
+	if len(got.RecentCalls) != 5 {
+		t.Fatalf("recent calls=%d, want 5", len(got.RecentCalls))
 	}
 }
