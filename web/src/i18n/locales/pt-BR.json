@@ -2817,5 +2817,13 @@
   "… {count} errors in total": "… {count} erros no total",
   "…{count} in total": "…{count} no total",
   "↑↓ Select · Enter Confirm · Esc Close": "↑↓ Selecionar · Enter Confirmar · Esc Fechar",
-  "✕ Failed": "✕ Falhou"
+  "✕ Failed": "✕ Falhou",
+  "Recent fact runs": "Execuções recentes de fatos",
+  "Round-robin": "Rodízio",
+  "task chain": "cadeia da tarefa",
+  "global pool": "pool global",
+  "no pool": "sem pool",
+  "profiles used": "perfis usados",
+  "No worker calls recorded yet.": "Nenhuma chamada de worker registrada ainda.",
+  "<b>Rotation</b>: a comma-separated list rotates one entry per 120 s (a failed entry is skipped for 60 s), so a target that bans this IP is reached from the next. Only the first entry is injected on the capture-off bash path; the MITM and the sandbox egress proxy rotate over the whole list.": "<b>Rodízio</b>: uma lista separada por vírgulas alterna uma entrada a cada 120 s (uma entrada com falha é pulada por 60 s), então um alvo que bloqueia este IP é alcançado pelo próximo. Apenas a primeira entrada é injetada no caminho bash sem captura; o MITM e o proxy de saída do sandbox alternam pela lista inteira."
 }

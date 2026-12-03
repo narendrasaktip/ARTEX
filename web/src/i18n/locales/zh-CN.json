@@ -2817,5 +2817,13 @@
   "… {count} errors in total": "…共 {count} 个错误",
   "…{count} in total": "…共 {count} 项",
   "↑↓ Select · Enter Confirm · Esc Close": "↑↓ 选择 · Enter 确认 · Esc 关闭",
-  "✕ Failed": "✕ 失败"
+  "✕ Failed": "✕ 失败",
+  "Recent fact runs": "最近的事实运行",
+  "Round-robin": "轮询",
+  "task chain": "任务链",
+  "global pool": "全局池",
+  "no pool": "无池",
+  "profiles used": "已用配置",
+  "No worker calls recorded yet.": "尚未记录 worker 调用。",
+  "<b>Rotation</b>: a comma-separated list rotates one entry per 120 s (a failed entry is skipped for 60 s), so a target that bans this IP is reached from the next. Only the first entry is injected on the capture-off bash path; the MITM and the sandbox egress proxy rotate over the whole list.": "<b>轮询</b>：逗号分隔的列表每 120 秒轮换一个条目（失败条目跳过 60 秒），因此封禁此 IP 的目标会由下一个 IP 访问。关闭抓包时只有第一个条目被注入 bash 路径；MITM 和沙箱出口代理会轮换整个列表。"
 }

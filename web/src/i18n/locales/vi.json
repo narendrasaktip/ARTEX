@@ -2817,5 +2817,13 @@
   "… {count} errors in total": "… tổng cộng {count} lỗi",
   "…{count} in total": "…tổng cộng {count} mục",
   "↑↓ Select · Enter Confirm · Esc Close": "↑↓ Chọn · Enter Xác nhận · Esc Đóng",
-  "✕ Failed": "✕ Thất bại"
+  "✕ Failed": "✕ Thất bại",
+  "Recent fact runs": "Lượt fact gần đây",
+  "Round-robin": "Giliran bergilir",
+  "task chain": "rantai task",
+  "global pool": "pool global",
+  "no pool": "tanpa pool",
+  "profiles used": "profil terpakai",
+  "No worker calls recorded yet.": "Belum ada panggilan worker yang tercatat.",
+  "<b>Rotation</b>: a comma-separated list rotates one entry per 120 s (a failed entry is skipped for 60 s), so a target that bans this IP is reached from the next. Only the first entry is injected on the capture-off bash path; the MITM and the sandbox egress proxy rotate over the whole list.": "<b>Rotasi</b>: daftar yang dipisah koma berganti satu entri tiap 120 detik (entri gagal dilewati selama 60 detik), sehingga target yang memblokir IP ini dicapai dari IP berikutnya. Hanya entri pertama yang disuntikkan pada jalur bash tanpa capture; MITM dan proxy egress sandbox merotasi seluruh daftar."
 }

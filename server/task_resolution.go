@@ -146,21 +146,22 @@ type taskRotationSlot struct {
 // taskRotationProof is the measured evidence that rotation ran, not just that a
 // toggle is on: real per-slot profile counts from the usage ledger.
 type taskRotationProof struct {
-	Calls            int                `json:"calls"`
-	DistinctProfiles int                `json:"distinct_profiles"`
+	Calls            int                  `json:"calls"`
+	DistinctProfiles int                  `json:"distinct_profiles"`
 	Profiles         []db.LLMProfileCount `json:"profiles"`
 	SlotProfiles     []db.LLMSlotProfile  `json:"slot_profiles"`
-	OK               bool               `json:"ok"`
-	Reason           string             `json:"reason"`
+	OK               bool                 `json:"ok"`
+	Reason           string               `json:"reason"`
 }
 
 // taskRotationState is the GET /api/tasks/{id}/llm/rotation body.
 type taskRotationState struct {
-	Rotate   bool                 `json:"rotate"`
-	Source   string               `json:"source"` // task_chain | global_pool | off
-	Members  []taskRotationMember `json:"members"`
-	Slots    []taskRotationSlot   `json:"slots"`
-	Proof    taskRotationProof    `json:"proof"`
+	Rotate       bool                 `json:"rotate"`
+	Source       string               `json:"source"` // task_chain | global_pool | off
+	Members      []taskRotationMember `json:"members"`
+	Slots        []taskRotationSlot   `json:"slots"`
+	Proof        taskRotationProof    `json:"proof"`
+	FactProfiles []db.LLMFactProfile  `json:"fact_profiles"`
 }
 
 // taskLLMRotationHandler proves whether profile rotation is configured and,
@@ -178,7 +179,7 @@ func (s *Server) taskLLMRotationHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	state := t.llmStateSnapshot()
-	out := taskRotationState{Rotate: state.Rotate, Members: []taskRotationMember{}, Slots: []taskRotationSlot{}}
+	out := taskRotationState{Rotate: state.Rotate, Members: []taskRotationMember{}, Slots: []taskRotationSlot{}, FactProfiles: []db.LLMFactProfile{}}
 	out.Proof.Profiles = []db.LLMProfileCount{}
 	out.Proof.SlotProfiles = []db.LLMSlotProfile{}
 
@@ -260,6 +261,12 @@ func (s *Server) taskLLMRotationHandler(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	facts, err := s.m.pg.RecentTaskFactProfiles(t.ID, t.ExpID, 20)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out.FactProfiles = facts
 	_ = calls
 	out.Proof.Profiles = counts
 	out.Proof.SlotProfiles = bySlot

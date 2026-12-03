@@ -419,6 +419,47 @@ type LLMSlotProfile struct {
 	Calls       int    `json:"calls"`
 }
 
+// LLMFactProfile is the profile that produced one fact node (nearest preceding
+// call of the same worker slot), for the rotation audit.
+type LLMFactProfile struct {
+	FactID      int64     `json:"fact_id"`
+	WorkerSlot  string    `json:"worker_slot"`
+	ProfileName string    `json:"profile_name"`
+	Ts          time.Time `json:"ts"`
+}
+
+// RecentTaskFactProfiles maps a task's newest facts to the profile their worker
+// slot used just before the fact was written. Facts owned by the planner have no
+// worker slot and are skipped. Newest first, bounded.
+func (d *DB) RecentTaskFactProfiles(taskID string, explorationID int64, limit int) ([]LLMFactProfile, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	rows, err := d.Query(`
+		SELECT n.id, n.owner, COALESCE(u.profile_name,''), n.created_at
+		FROM exploration_nodes n
+		LEFT JOIN LATERAL (
+			SELECT profile_name FROM llm_usage c
+			WHERE c.task_id=$1 AND c.worker_slot=n.owner AND c.ts<=n.created_at+interval '1 minute'
+			ORDER BY c.ts DESC LIMIT 1
+		) u ON true
+		WHERE n.exploration_id=$2 AND n.kind='fact' AND n.owner LIKE 'work#%'
+		ORDER BY n.id DESC LIMIT $3`, taskID, explorationID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []LLMFactProfile{}
+	for rows.Next() {
+		var f LLMFactProfile
+		if err := rows.Scan(&f.FactID, &f.WorkerSlot, &f.ProfileName, &f.Ts); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
 // RecentTaskLLMCalls returns the newest calls for a task (bounded, newest first)
 // for the operator-facing rotation audit. Rows without a slot are excluded: only
 // worker-slot calls can prove rotation.

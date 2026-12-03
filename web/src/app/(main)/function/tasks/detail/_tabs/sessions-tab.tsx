@@ -1703,17 +1703,23 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
                       )}
                     </div>
                     {role === "worker" && rotation && rotation.members.length > 0 && (
-                      <div className="mx-2 mb-1 rounded-md border bg-muted/40 p-2 text-[11px]">
-                        <div className="flex items-center gap-1.5 font-medium">
+                      <div className="mx-2 mb-1 overflow-hidden rounded-lg border bg-muted/20">
+                        <div className="flex flex-wrap items-center gap-1.5 border-b bg-muted/40 px-2.5 py-1.5 font-medium">
                           <span
                             className={cn(
-                              "size-1.5 rounded-full",
-                              rotation.proof.ok ? "bg-emerald-500" : "bg-amber-500",
+                              "size-2 shrink-0 rounded-full",
+                              rotation.proof.ok
+                                ? "bg-emerald-500"
+                                : rotation.rotate
+                                  ? "bg-amber-500"
+                                  : "bg-muted-foreground",
                             )}
                           />
-                          {rotation.rotate ? t("Round-robin on") : t("Round-robin off")}
+                          <span>{t("Round-robin")}</span>
+                          <Badge variant={rotation.rotate ? "secondary" : "outline"} className="text-[10px]">
+                            {rotation.rotate ? t("On") : t("Off")}
+                          </Badge>
                           <span className="text-muted-foreground">
-                            ·{" "}
                             {rotation.source === "task_chain"
                               ? t("task chain")
                               : rotation.source === "global_pool"
@@ -1721,36 +1727,79 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
                                 : t("no pool")}
                           </span>
                           {rotation.proof.calls > 0 && (
-                            <span className="ml-auto tabular-nums text-muted-foreground">
-                              {rotation.proof.distinct_profiles}/{rotation.members.length} {t("profiles used")}
+                            <span className="ml-auto text-muted-foreground tabular-nums">
+                              {rotation.proof.distinct_profiles}/{rotation.members.length} {t("profiles used")} ·{" "}
+                              {rotation.proof.calls} {t("Calls")}
                             </span>
                           )}
                         </div>
-                        {rotation.slots.length > 0 && (
-                          <div className="mt-1 flex flex-wrap gap-1">
-                            {rotation.slots.map((sl) => {
-                              const used = rotation.proof.slot_profiles.find((p) => p.worker_slot === sl.slot);
-                              const label = sl.pinned_name || used?.profile_name;
-                              const ok = !sl.pinned_profile || used?.profile_name === sl.pinned_name;
-                              return (
-                                <span
-                                  key={sl.slot}
-                                  className="inline-flex items-center gap-1 rounded border px-1 py-0.5 text-[10px]"
-                                >
-                                  <span className="font-mono">{sl.slot}</span>
-                                  <span
-                                    className={cn("size-1.5 rounded-full", ok ? "bg-emerald-500" : "bg-destructive")}
-                                  />
-                                  <span className="max-w-24 truncate">{label || t("none")}</span>
-                                  <span className="tabular-nums text-muted-foreground">{sl.calls}</span>
-                                </span>
-                              );
-                            })}
+                        <div className="space-y-2 p-2.5">
+                          <div className="grid gap-1">
+                            {rotation.proof.profiles.length === 0 ? (
+                              <p className="text-muted-foreground">{t("No worker calls recorded yet.")}</p>
+                            ) : (
+                              (() => {
+                                const max = Math.max(1, ...rotation.proof.profiles.map((p) => p.calls));
+                                return rotation.proof.profiles.map((p) => (
+                                  <div key={p.profile_name} className="flex items-center gap-2">
+                                    <span className="w-28 shrink-0 truncate">{p.profile_name || t("unknown")}</span>
+                                    <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
+                                      <span
+                                        className="block h-full rounded-full bg-primary/70"
+                                        style={{ width: `${Math.max(4, (p.calls / max) * 100)}%` }}
+                                      />
+                                    </span>
+                                    <span className="w-8 text-right text-muted-foreground tabular-nums">{p.calls}</span>
+                                  </div>
+                                ));
+                              })()
+                            )}
                           </div>
-                        )}
-                        {rotation.proof.reason && (
-                          <div className="mt-1 text-muted-foreground">{rotation.proof.reason}</div>
-                        )}
+                          {rotation.slots.length > 0 && (
+                            <div className="grid gap-1 border-t pt-2">
+                              <span className="font-medium text-muted-foreground">{t("Worker slot → profile")}</span>
+                              {rotation.slots.map((sl) => {
+                                const used = rotation.proof.slot_profiles.find((p) => p.worker_slot === sl.slot);
+                                const label = sl.pinned_name || used?.profile_name;
+                                const ok = !sl.pinned_profile || used?.profile_name === sl.pinned_name;
+                                return (
+                                  <div key={sl.slot} className="flex items-center gap-2">
+                                    <span className="w-14 shrink-0 font-mono">{sl.slot}</span>
+                                    <span
+                                      className={cn(
+                                        "size-1.5 shrink-0 rounded-full",
+                                        ok ? "bg-emerald-500" : "bg-destructive",
+                                      )}
+                                    />
+                                    <span className="min-w-0 flex-1 truncate">{label || t("none")}</span>
+                                    <span className="text-muted-foreground tabular-nums">{sl.calls}</span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                          {rotation.fact_profiles.length > 0 && (
+                            <div className="grid gap-1 border-t pt-2">
+                              <span className="font-medium text-muted-foreground">{t("Recent fact runs")}</span>
+                              {rotation.fact_profiles.map((fp) => (
+                                <div key={fp.fact_id} className="flex items-center gap-2">
+                                  <span className="w-14 shrink-0 font-mono">{`Fact#${fp.fact_id}`}</span>
+                                  <span className="w-14 shrink-0 text-muted-foreground">{fp.worker_slot}</span>
+                                  <span className="min-w-0 flex-1 truncate">{fp.profile_name || t("unknown")}</span>
+                                  <span className="text-muted-foreground tabular-nums">
+                                    {new Date(fp.ts).toLocaleTimeString(intlLocale, {
+                                      hour: "2-digit",
+                                      minute: "2-digit",
+                                    })}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {rotation.proof.reason && (
+                            <p className="border-t pt-2 text-muted-foreground">{rotation.proof.reason}</p>
+                          )}
+                        </div>
                       </div>
                     )}
                     {items.map((s) => {
