@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/url"
 	"strconv"
@@ -128,6 +129,7 @@ func (p *Pool) Rotate() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := time.Now()
+	from := p.urls[p.next]
 	for i := 0; i < len(p.urls); i++ {
 		p.next = (p.next + 1) % len(p.urls)
 		if !p.cooling(p.urlKey(p.urls[p.next]), now) {
@@ -135,6 +137,7 @@ func (p *Pool) Rotate() {
 		}
 	}
 	p.stickyTil = now.Add(p.sticky)
+	log.Printf("[outbound] rotate upstream %s -> %s after a blocked response (%d in pool)", p.urlKey(from), p.urlKey(p.urls[p.next]), len(p.urls))
 }
 
 // Dial opens one TCP connection to addr through the pool, trying every upstream
