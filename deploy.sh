@@ -209,6 +209,7 @@ docker run --rm --entrypoint sh artex-worker:local -c '
     command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }
   done
   node -e "require(\"puppeteer\")"
+  python3 -c "import aiohttp"
   test -f /app/skills/api-recon/wordlists/api.txt' >/dev/null
 # A fork migration once occupied version 0024, which upstream later shipped as
 # its own 0024. The server refuses to start when an applied version's file name

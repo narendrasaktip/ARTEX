@@ -199,6 +199,7 @@ update_docker(){
       command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }
     done
     node -e "require(\"puppeteer\")"
+    python3 -c "import aiohttp"
     test -f /app/skills/api-recon/wordlists/api.txt' >/dev/null
   repair_forked_migrations
   info "Recreating artex and artex-runner (schema migrates automatically on restart)…"

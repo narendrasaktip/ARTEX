@@ -73,7 +73,7 @@ RUN set -eux; \
 COPY skills/ /app/skills/
 # Python libraries the usual recon/parse one-liners import; no pip at runtime.
 RUN pip3 install --no-cache-dir --break-system-packages \
-      requests beautifulsoup4 lxml pyyaml jinja2 dirsearch==0.5.0 arjun==2.2.7
+      requests aiohttp beautifulsoup4 lxml pyyaml jinja2 dirsearch==0.5.0 arjun==2.2.7
 COPY --from=tools /out/ /usr/local/bin/
 COPY --from=tools /opt/sqlmap /opt/sqlmap
 COPY --from=tools /opt/nuclei-templates /opt/nuclei-templates
@@ -89,6 +89,7 @@ RUN chmod 0755 /usr/local/bin/artex-exec-wrap; \
              wafw00f hydra john socat masscan dirb proxychains4 sshpass gobuster \
              wfuzz sslscan testssl dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun python3 jq node npm playwright; do \
       command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }; done; \
+    python3 -c "import aiohttp"; \
     test -f /app/skills/api-recon/wordlists/api.txt
 
 USER 10001:10001
