@@ -421,6 +421,13 @@ func (b *DockerBackend) hostTaskDir(ctx context.Context, taskID string) string {
 	return filepath.Join(b.resolveHostWorkspaceRoot(ctx), taskID)
 }
 
+// hostTrafficCADir is the recording proxy's CA directory on the host. The
+// worker mounts it read-only at the panel path that CURL_CA_BUNDLE and friends
+// point at, so curl/requests trust the re-signed HTTPS certificates.
+func (b *DockerBackend) hostTrafficCADir(ctx context.Context) string {
+	return filepath.Join(filepath.Dir(b.resolveHostWorkspaceRoot(ctx)), "traffic", "_ca")
+}
+
 func (b *DockerBackend) localTaskDir(taskID string) string {
 	return filepath.Join(b.cfg.WorkspaceRoot, taskID)
 }
@@ -615,6 +622,9 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 					// The prompts and skills address files by the panel path
 					// (/app/data/tasks/<id>); same directory, second mount point.
 					b.hostTaskDir(ctx, taskID) + ":/app/data/tasks/" + taskID + ":rw",
+					// curl/requests read the CA through CURL_CA_BUNDLE at the panel
+					// path; without the mount every HTTPS call dies with curl 77.
+					b.hostTrafficCADir(ctx) + ":/app/data/traffic/_ca:ro",
 				},
 				"NetworkMode": netName,
 			},

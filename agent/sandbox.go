@@ -207,6 +207,15 @@ func sandboxScopeDialContext(policy *sandbox.EgressPolicy, baseDial func(ctx con
 	return SandboxScopeDialContext("WebFetch", policy, baseDial)
 }
 
+// isLoopbackHost reports a literal loopback dial address (the recording proxy).
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 // SandboxScopeDialContext is the WebFetch sandbox dialer for another panel tool
 // that connects out from the panel process; label names the tool in a refusal.
 func SandboxScopeDialContext(label string, policy *sandbox.EgressPolicy, baseDial func(ctx context.Context, network, addr string) (net.Conn, error)) func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -214,6 +223,16 @@ func SandboxScopeDialContext(label string, policy *sandbox.EgressPolicy, baseDia
 		host, portStr, err := net.SplitHostPort(addr)
 		if err != nil {
 			return nil, fmt.Errorf("sandbox %s blocked invalid target %q: %w", label, addr, err)
+		}
+		// ARTEX's own recording proxy is dialled at a loopback address, never a
+		// target. The URL was already checked against the scope before the dial,
+		// so passing the proxy through must not demand a loopback CIDR entry.
+		if isLoopbackHost(host) {
+			if baseDial != nil {
+				return baseDial(ctx, network, addr)
+			}
+			var d net.Dialer
+			return d.DialContext(ctx, network, addr)
 		}
 		port, err := strconv.Atoi(portStr)
 		if err != nil || port <= 0 || port > 65535 {

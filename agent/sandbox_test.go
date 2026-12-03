@@ -114,3 +114,18 @@ func TestExecInSandboxDoesNotReportCancelledContext(t *testing.T) {
 		t.Fatalf("live failure not reported: %v", reported)
 	}
 }
+
+// The recording proxy is dialled at 127.0.0.1; the empty-scope policy must not
+// reject it as a target (the URL itself was already checked).
+func TestSandboxScopeDialPassesLoopbackProxy(t *testing.T) {
+	for _, addr := range []string{"127.0.0.1:8788", "[::1]:8788", "localhost:8788"} {
+		var seen string
+		d := SandboxScopeDialContext("WebFetch", nil, func(ctx context.Context, network, a string) (net.Conn, error) {
+			seen = a
+			return nil, nil
+		})
+		if _, err := d(context.Background(), "tcp", addr); err != nil || seen != addr {
+			t.Fatalf("%s: err=%v seen=%q", addr, err, seen)
+		}
+	}
+}
