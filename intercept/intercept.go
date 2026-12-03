@@ -233,6 +233,9 @@ type Interceptor struct {
 	// dial is the base dialer of PinnedDialer: every connection it lets through
 	// is opened here. See SetBaseDialer.
 	dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// localProxy reports the host:port addresses of ARTEX's own capture/upstream
+	// proxy. A dial to one is not a target dial, so it skips the scope check.
+	localProxy func() map[string]bool
 }
 
 // SetUpstreamProxyCheck installs the function that reports whether an upstream
@@ -242,6 +245,25 @@ func (i *Interceptor) SetUpstreamProxyCheck(f func() bool) {
 	i.mu.Lock()
 	i.upstreamProxy = f
 	i.mu.Unlock()
+}
+
+// SetLocalProxyAddrs installs the addresses of ARTEX's own capture/upstream
+// proxy (normalized host:port). PinnedDialer passes a dial to one of them
+// straight through instead of applying the target scope to the proxy itself.
+func (i *Interceptor) SetLocalProxyAddrs(f func() map[string]bool) {
+	i.mu.Lock()
+	i.localProxy = f
+	i.mu.Unlock()
+}
+
+func (i *Interceptor) isLocalProxyAddr(addr string) bool {
+	i.mu.RLock()
+	f := i.localProxy
+	i.mu.RUnlock()
+	if f == nil {
+		return false
+	}
+	return f()[addr]
 }
 
 // SetToolProxyCheck installs the function that reports whether a tool sends its

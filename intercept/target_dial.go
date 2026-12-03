@@ -41,6 +41,11 @@ var baseDial = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Seco
 func PinnedDialer(toolName string, scoped bool) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		scope, ok := TargetScopeFromContext(ctx)
+		// The platform's own capture/upstream proxy is not a target: its address
+		// (loopback or a jump host) must not need a scope-CIDR entry.
+		if ok && scope.Interceptor != nil && scope.Interceptor.isLocalProxyAddr(addr) {
+			return scope.Interceptor.baseDialer()(ctx, network, addr)
+		}
 		switch {
 		case !ok && scoped:
 			return nil, &dialError{code: TargetGateUnavailable, target: addr, reason: "the target scope of the session did not reach the connection"}

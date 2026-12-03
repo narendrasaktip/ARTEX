@@ -535,3 +535,29 @@ func TestPinUsedRecordsEffectiveNameOnly(t *testing.T) {
 		t.Fatalf("rows %v, target %+v; want a name-only first use", got, g.store.logged[0].Audit.Targets[0])
 	}
 }
+
+// A dial to ARTEX's own proxy address skips the scope check entirely: the proxy
+// port is not a target IP and must not need a CIDR approval.
+func TestPinnedDialAllowsLocalProxyAddr(t *testing.T) {
+	g, rec := dialGate(t)
+	g.ic.SetLocalProxyAddrs(func() map[string]bool { return map[string]bool{"127.0.0.1:8788": true} })
+	scope := TargetScope{TaskID: "7", Enabled: func() bool { return true }, WaitBound: time.Minute, Interceptor: g.ic}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	proxyAddr := ln.Addr().String()
+	g.ic.SetLocalProxyAddrs(func() map[string]bool { return map[string]bool{proxyAddr: true} })
+	conn, err := PinnedDialer("WebFetch", true)(WithTargetScope(context.Background(), scope), "tcp", proxyAddr)
+	if err != nil {
+		t.Fatalf("proxy dial: %v", err)
+	}
+	conn.Close()
+	if len(rec.calls()) != 1 || rec.calls()[0] != proxyAddr {
+		t.Fatalf("dialled %v", rec.calls())
+	}
+	if g.res.total() != 0 {
+		t.Fatalf("resolved %d names for a proxy dial", g.res.total())
+	}
+}

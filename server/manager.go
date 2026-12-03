@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -22,9 +23,9 @@ import (
 	pgdb "github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/egress"
 	"github.com/Autumn-27/artex/enrich"
-	"github.com/Autumn-27/artex/outbound"
 	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/outbound"
 	"github.com/Autumn-27/artex/traffic"
 	"github.com/Autumn-27/artex/traffic/rewrite"
 	actool "github.com/Autumn-27/norma/tool"
@@ -526,6 +527,31 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	// approval is name-only.
 	m.interceptor.SetUpstreamProxyCheck(func() bool { return m.ProxyAddr() != "" })
 	m.interceptor.SetToolProxyCheck(m.toolUsesProxy)
+	// ARTEX's own proxies are not targets; their addresses skip the scope check.
+	m.interceptor.SetLocalProxyAddrs(func() map[string]bool {
+		out := map[string]bool{}
+		add := func(raw string) {
+			u, err := url.Parse(raw)
+			if err != nil || u.Host == "" {
+				return
+			}
+			host, port := u.Hostname(), u.Port()
+			if port == "" {
+				port = "80"
+				if u.Scheme == "https" {
+					port = "443"
+				}
+			}
+			out[net.JoinHostPort(host, port)] = true
+		}
+		add(m.ProxyAddr())
+		for _, part := range strings.Split(m.GlobalProxy(), ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				add(part)
+			}
+		}
+		return out
+	})
 	// The platform's own endpoints need no target approval.
 	m.interceptor.SetDerivedExemptions(m.targetGateEndpoints)
 	if proxyAddr != "" {
