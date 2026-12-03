@@ -74,6 +74,7 @@ const (
 	tkBare  = "BARE"
 	tkAnd   = "AND"
 	tkOr    = "OR"
+	tkNot   = "NOT"
 	tkLP    = "LPAREN"
 	tkRP    = "RPAREN"
 	tkEOF   = "EOF"
@@ -117,6 +118,8 @@ func tokenize(s string) ([]tok, error) {
 				tokens = append(tokens, tok{kind: tkAnd})
 			case "OR":
 				tokens = append(tokens, tok{kind: tkOr})
+			case "NOT":
+				tokens = append(tokens, tok{kind: tkNot})
 			default:
 				e := Expr{Field: "", Op: "=", Value: word}
 				tokens = append(tokens, tok{kind: tkBare, expr: &e})
@@ -130,10 +133,11 @@ func tokenize(s string) ([]tok, error) {
 
 // ── parser ───────────────────────────────────────────────────────────────────
 //
-// Grammar (AND binds tighter than OR):
+// Grammar (AND binds tighter than OR, NOT tighter than AND):
 //   expr     = or_expr
 //   or_expr  = and_expr (OR and_expr)*
-//   and_expr = atom    (AND atom)*
+//   and_expr = not_expr (AND? not_expr)*
+//   not_expr = NOT not_expr | atom
 //   atom     = FIELD | BARE | '(' expr ')'
 
 const (
@@ -181,7 +185,7 @@ func (p *dslParser) parseOr() (*astNode, error) {
 }
 
 func (p *dslParser) parseAnd() (*astNode, error) {
-	left, err := p.parseAtom()
+	left, err := p.parseNot()
 	if err != nil {
 		return nil, err
 	}
@@ -190,10 +194,10 @@ func (p *dslParser) parseAnd() (*astNode, error) {
 		k := p.peek().kind
 		if k == tkAnd {
 			p.consume()
-		} else if k != tkBare && k != tkField && k != tkLP {
+		} else if k != tkBare && k != tkField && k != tkLP && k != tkNot {
 			break
 		}
-		right, err := p.parseAtom()
+		right, err := p.parseNot()
 		if err != nil {
 			return nil, err
 		}
@@ -203,6 +207,18 @@ func (p *dslParser) parseAnd() (*astNode, error) {
 		return children[0], nil
 	}
 	return andNode(children), nil
+}
+
+func (p *dslParser) parseNot() (*astNode, error) {
+	if p.peek().kind != tkNot {
+		return p.parseAtom()
+	}
+	p.consume()
+	child, err := p.parseNot()
+	if err != nil {
+		return nil, err
+	}
+	return &astNode{kind: "not", children: []*astNode{child}}, nil
 }
 
 func (p *dslParser) parseAtom() (*astNode, error) {
@@ -317,6 +333,12 @@ func (b *whereBuilder) build(node *astNode) (string, error) {
 		// and AND binds tighter than OR, so "(a) OR (b) AND scope" would let the
 		// first branch escape the scope.
 		return "(" + strings.Join(parts, " OR ") + ")", nil
+	case "not":
+		clause, err := b.build(node.children[0])
+		if err != nil {
+			return "", err
+		}
+		return "NOT (" + clause + ")", nil
 	case "leaf":
 		return b.buildLeaf(*node.expr)
 	}

@@ -1,6 +1,9 @@
 package db
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // Agents often write space-separated terms without AND. Two bare atoms must be
 // combined as an implicit AND instead of a syntax error.
@@ -35,6 +38,31 @@ func TestParseDSLImplicitAndFieldThenBare(t *testing.T) {
 // The error names the offending token, not the internal token kind.
 func TestParseDSLUnexpectedTokenNamesContent(t *testing.T) {
 	if _, err := ParseDSL("domain=example.com OR )"); err == nil {
+		t.Fatal("expected an error")
+	}
+}
+
+// NOT binds tighter than the implicit AND: "a NOT b" is "a AND NOT b".
+func TestParseDSLNotWithImplicitAnd(t *testing.T) {
+	node, err := ParseDSL("api NOT staging")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if node.kind != "and" || len(node.children) != 2 || node.children[1].kind != "not" {
+		t.Fatalf("node=%+v", node)
+	}
+	where, _, err := buildDSLWhere(node)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if !strings.Contains(where, "NOT (") {
+		t.Fatalf("where=%q, want a NOT clause", where)
+	}
+}
+
+// A NOT with no operand is incomplete, not silently dropped.
+func TestParseDSLNotWithoutOperand(t *testing.T) {
+	if _, err := ParseDSL("NOT"); err == nil {
 		t.Fatal("expected an error")
 	}
 }

@@ -280,7 +280,8 @@ type Traffic struct {
 	upstream atomic.Pointer[outbound.Pool]
 	// blockWatch counts consecutive blocked responses per host so a repeated
 	// 403/429/503 rotates the upstream instead of staying on a refused IP.
-	blockWatch sync.Map // host -> *blockHit
+	blockMu    sync.Mutex
+	blockWatch map[string]*blockHit // host -> *blockHit, guarded by blockMu
 	// rewriteRules is the compiled snapshot of the rewrite rules, replaced as a
 	// whole by SetRewriteRules and applied by the sink (rewrite_flow.go).
 	rewriteRules atomic.Pointer[rewrite.Set]
@@ -2923,18 +2924,26 @@ func (t *Traffic) noteBlockStatus(host string, status int) {
 	if pool == nil || pool.Len() < 2 {
 		return
 	}
+	t.blockMu.Lock()
+	defer t.blockMu.Unlock()
 	switch status {
 	case 403, 429, 503:
 	default:
 		// A 2xx/3xx after a block clears the streak.
 		if status < 400 {
-			t.blockWatch.Delete(host)
+			delete(t.blockWatch, host)
 		}
 		return
 	}
+	if t.blockWatch == nil {
+		t.blockWatch = map[string]*blockHit{}
+	}
 	now := time.Now()
-	v, _ := t.blockWatch.LoadOrStore(host, &blockHit{at: now})
-	h := v.(*blockHit)
+	h := t.blockWatch[host]
+	if h == nil {
+		h = &blockHit{at: now}
+		t.blockWatch[host] = h
+	}
 	if now.Sub(h.at) > blockWindow {
 		h.at, h.n = now, 0
 	}

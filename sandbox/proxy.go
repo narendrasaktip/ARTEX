@@ -37,7 +37,7 @@ type EgressProxy struct {
 
 // NewEgressProxy creates an EgressProxy bound to Policy.
 func NewEgressProxy(policy *EgressPolicy) *EgressProxy {
-	ep := &EgressProxy{Policy: policy}
+	ep := &EgressProxy{Policy: policy, blockHit: map[string]blockState{}}
 	ep.httpServer = &http.Server{
 		Handler:           ep,
 		ReadHeaderTimeout: 15 * time.Second,
@@ -145,9 +145,6 @@ func (p *EgressProxy) handlePlainHTTP(w http.ResponseWriter, r *http.Request) {
 			return up, nil
 		},
 		DisableKeepAlives: true,
-	}
-	if p.blockHit == nil {
-		p.blockHit = map[string]blockState{}
 	}
 	resp, err := tr.RoundTrip(outReq)
 	if err == nil {

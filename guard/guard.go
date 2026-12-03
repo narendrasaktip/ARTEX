@@ -22,11 +22,11 @@ import (
 	"github.com/Autumn-27/norma/hook"
 )
 
-// AuditEntry records one gated tool call.
 // leaseWait bounds the automatic wait for a held mutation lease before the
 // tool is blocked; the model only retries on a real timeout.
 const leaseWait = 45 * time.Second
 
+// AuditEntry records one gated tool call.
 type AuditEntry struct {
 	TS      int64  `json:"ts"`
 	Tool    string `json:"tool"`
