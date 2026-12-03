@@ -614,6 +614,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.reseedAutoPrompt()              // auto prompt hardened with explicit spawn_task(seed_first_intent=true) dispatch rules (one-time)
 	s.reseedPlannerPrompt()           // planner prompt: rewrites the "zero intents" justification rules + adds quantitative acceptance checks (one-time)
 	s.reseedWorkerPrompt()            // worker prompt: adds the evidence bar for negative conclusions (one-time)
+	s.reseedWorkerPromptToolGotchas() // worker prompt: tool gotchas (dalfox flags, WebFetch vs .js, grep exit 1, DSL, spill, pip) + no-sleep lease rule (one-time)
 	s.seedReporterAgent()             // seeds the "report writer" agent + tool bindings + finding trigger (one-time)
 	s.upgradeReporterTriggerMessage() // backfill migration for old DBs: makes the reporter send evidence_version back (one-time)
 	s.seedFindingTrafficTools()       // adds optional evidence params and read-only evidence tools, preserving user config
@@ -904,6 +905,36 @@ func (s *Server) reseedWorkerPrompt() {
 		return
 	}
 	log.Printf("[prompts] worker prompt: appended a new default version (context-lookup section narrowed to list_assets/list_findings, dropping list_facts/node_detail/asset_neighbors, one-time)")
+}
+
+// reseedWorkerPromptToolGotchas refreshes the worker prompt to [the current code default] — the default body gained a
+// "tool gotchas" block (dalfox v3 positional target, WebFetch vs static assets, SPA fallback returning HTML, grep exit 1
+// is a result, list_assets DSL is not SQL, spill files need Bash, pip needs --break-system-packages) and a lease
+// paragraph that forbids sleeping in Bash. These were the top error sources in the activity log. settings flag guard →
+// done only once. Fresh DBs need nothing. Structurally identical to reseedWorkerPrompt.
+func (s *Server) reseedWorkerPromptToolGotchas() {
+	const flag = "worker_prompt_tool_gotchas_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	defer func() { _ = s.m.pg.SetSetting(flag, "true") }() // attempt only once regardless of outcome
+	a, err := s.m.pg.GetAgentByKey("worker")
+	if err != nil || a == nil {
+		return // fresh DB without agent rows yet: seedPrompts seeds the latest default directly, migration unnecessary
+	}
+	tmpl := agent.BuiltinPromptSeeds()["worker"]
+	if tmpl == "" {
+		return
+	}
+	// Fresh DB: seedPrompts already seeded the latest default → current version equals default, no duplicate version needed.
+	if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
+		return
+	}
+	if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
+		log.Printf("[prompts] failed to refresh worker prompt to the tool-gotchas default: %v", err)
+		return
+	}
+	log.Printf("[prompts] worker prompt: appended new default version (tool gotchas + no-sleep lease rule, one-time)")
 }
 
 // reporterToolCallMessage must unconditionally require reading get_finding_traffic once before writing the report.
