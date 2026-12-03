@@ -385,6 +385,7 @@ type RecordFindingInput struct {
 type RecordedFinding struct {
 	FindingID int64           `json:"finding_id,string"`
 	NodeID    int64           `json:"finding_node_id,string"`
+	AssetIDs  []int64         `json:"asset_ids"`
 	Traffic   *FindingTraffic `json:"traffic"`
 }
 
@@ -419,7 +420,39 @@ func RecordFindingTx(ctx context.Context, tx *sql.Tx, in RecordFindingInput, pre
 	// the notification channels compare it exactly.
 	in.Severity = strings.ToLower(strings.TrimSpace(in.Severity))
 	payload, _ := json.Marshal(map[string]any{"vulnclass": in.VulnClass, "name": in.Name, "severity": in.Severity, "summary": in.Summary, "evidence": map[string]any{"by": in.Worker, "poc": in.Evidence}})
+	// A model can pass an asset id from another task (or a deleted one) and the
+	// findings then show the wrong domain. Keep only assets attached to this
+	// task; task 0 (platform conversation) has no membership to check.
+	if in.TaskID > 0 && len(in.AssetIDs) > 0 {
+		rows, err := tx.Query(`SELECT id FROM assets WHERE id = ANY($1::bigint[]) AND $2 = ANY(task_ids)`, in.AssetIDs, in.TaskID)
+		if err != nil {
+			return nil, err
+		}
+		allowed := map[int64]bool{}
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			allowed[id] = true
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		kept := make([]int64, 0, len(in.AssetIDs))
+		seen := map[int64]bool{}
+		for _, id := range in.AssetIDs {
+			if allowed[id] && !seen[id] {
+				seen[id] = true
+				kept = append(kept, id)
+			}
+		}
+		in.AssetIDs = kept
+	}
 	out := &RecordedFinding{}
+	out.AssetIDs = in.AssetIDs
 	if err := tx.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,payload,priority,state,origin)
 VALUES($1,'finding',$2,9,'confirmed',$3) RETURNING id`, in.ExplorationID, string(payload), in.Worker).Scan(&out.NodeID); err != nil {
 		return nil, err

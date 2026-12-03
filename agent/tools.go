@@ -1931,6 +1931,23 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 				result.EvidenceNote = ignoredHintNote
 			}
 		}
+		// Report asset ids that were dropped because they belong to another task.
+		if len(a.AssetIDs) > len(recorded.AssetIDs) {
+			kept := map[int64]bool{}
+			for _, id := range recorded.AssetIDs {
+				kept[id] = true
+			}
+			var dropped []int64
+			for _, raw := range a.AssetIDs {
+				if id := pid(raw); id > 0 && !kept[id] {
+					dropped = append(dropped, id)
+				}
+			}
+			if len(dropped) > 0 {
+				note := fmt.Sprintf("Asset ids %v are not attached to this task and were dropped; the finding is linked to %v.", dropped, recorded.AssetIDs)
+				result.EvidenceNote = strings.TrimSpace(note + " " + result.EvidenceNote)
+			}
+		}
 		raw, _ := json.Marshal(result)
 		return actool.Text(fmt.Sprintf("finding recorded: %d\n%s", recorded.NodeID, raw)), nil
 	})
