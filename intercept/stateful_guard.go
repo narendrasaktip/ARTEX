@@ -563,6 +563,17 @@ func ClassifyHTTPAction(toolName string, input json.RawMessage, renderedText str
 // CheckStatefulTool enforces the pre-mutation baseline gate and per-(task, host)
 // mutation lease using the StatefulTargetGuard and StatefulActor on ctx.
 func CheckStatefulTool(ctx context.Context, toolName string, input json.RawMessage, renderedText string, explicitMethod string) error {
+	return checkStatefulTool(ctx, toolName, input, renderedText, explicitMethod, 0)
+}
+
+// CheckStatefulToolWait is CheckStatefulTool plus a server-side wait on a held
+// mutation lease, so a Bash mutation does not have to bounce back to the model
+// for a retry. maxWait<=0 keeps the non-blocking behavior.
+func CheckStatefulToolWait(ctx context.Context, toolName string, input json.RawMessage, renderedText string, explicitMethod string, maxWait time.Duration) error {
+	return checkStatefulTool(ctx, toolName, input, renderedText, explicitMethod, maxWait)
+}
+
+func checkStatefulTool(ctx context.Context, toolName string, input json.RawMessage, renderedText string, explicitMethod string, maxWait time.Duration) error {
 	if !StatefulGuardEnabled() {
 		return nil
 	}
@@ -582,7 +593,12 @@ func CheckStatefulTool(ctx context.Context, toolName string, input json.RawMessa
 		}
 	}
 	for _, h := range hosts {
-		if acquired, st := g.AcquireMutationLeaseStatus(actor.TaskID, h, actor.IntentID); !acquired {
+		acquired, st := g.AcquireMutationLeaseStatus(actor.TaskID, h, actor.IntentID)
+		if !acquired && maxWait > 0 {
+			res := g.WaitForMutationLease(ctx, actor.TaskID, h, actor.IntentID, maxWait, 300*time.Millisecond)
+			acquired, st = res.Acquired, LeaseStatus{HolderIntentID: res.HolderIntentID, AgeSeconds: res.WaitedSeconds, LastHeartbeatAgeSeconds: res.LastHeartbeatAgeSeconds, TTLSeconds: res.TTLSeconds}
+		}
+		if !acquired {
 			return fmt.Errorf(
 				"mutation lease for host %s is held by intent #%d (held %ds, last heartbeat %ds ago, ttl %ds); "+
 					"call lease_status or wait_for_lease (never sleep in Bash), do read-only work on this host, or report blocked if it remains stuck",

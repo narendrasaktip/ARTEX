@@ -504,6 +504,7 @@ func (s *sink) Response(f *mproxy.Flow) {
 	if f.Request == nil || f.Response == nil {
 		return
 	}
+	s.t.noteBlockStatus(f.Request.URL.Hostname(), f.Response.StatusCode)
 	if _, bypassed := s.bypass.LoadAndDelete(keyOf(f)); bypassed {
 		s.t.record(f)
 		return

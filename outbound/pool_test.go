@@ -134,3 +134,15 @@ func connectProxy(t *testing.T, honest bool) net.Listener {
 }
 
 var _ = http.MethodConnect
+
+func TestRotateAdvancesAndRestartsSticky(t *testing.T) {
+	p, err := New("http://a:1,http://b:2", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := p.Next()
+	p.Rotate()
+	if p.Next().Host == first.Host {
+		t.Fatal("Rotate did not switch upstream")
+	}
+}

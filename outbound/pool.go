@@ -118,6 +118,25 @@ func (p *Pool) markFailed(u *url.URL) {
 	p.mu.Unlock()
 }
 
+// Rotate advances to the next non-cooled upstream immediately and restarts the
+// sticky window. Called when the target keeps answering 403/429/503, where the
+// connection itself succeeded but the IP is being refused.
+func (p *Pool) Rotate() {
+	if p == nil || len(p.urls) < 2 {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := time.Now()
+	for i := 0; i < len(p.urls); i++ {
+		p.next = (p.next + 1) % len(p.urls)
+		if !p.cooling(p.urlKey(p.urls[p.next]), now) {
+			break
+		}
+	}
+	p.stickyTil = now.Add(p.sticky)
+}
+
 // Dial opens one TCP connection to addr through the pool, trying every upstream
 // once. A failed upstream is cooled down and the next one is tried.
 func (p *Pool) Dial(ctx context.Context, network, addr string) (net.Conn, error) {

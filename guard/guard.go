@@ -23,6 +23,10 @@ import (
 )
 
 // AuditEntry records one gated tool call.
+// leaseWait bounds the automatic wait for a held mutation lease before the
+// tool is blocked; the model only retries on a real timeout.
+const leaseWait = 45 * time.Second
+
 type AuditEntry struct {
 	TS      int64  `json:"ts"`
 	Tool    string `json:"tool"`
@@ -250,7 +254,7 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) h
 			return g.block(ev.ToolName, systemBlockMessage("manual approval not granted (user rejected or approval timed out)"), cmd)
 		}
 	}
-	if err := intercept.CheckStatefulTool(ctx, ev.ToolName, ev.Input, "", ""); err != nil {
+	if err := intercept.CheckStatefulToolWait(ctx, ev.ToolName, ev.Input, "", "", leaseWait); err != nil {
 		return g.block(ev.ToolName, systemBlockMessage(err.Error()), cmd)
 	}
 	return hook.Result{}

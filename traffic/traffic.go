@@ -278,6 +278,9 @@ type Traffic struct {
 	// transparent-passthrough paths honor it (go-mitmproxy's getUpstreamConn),
 	// so no host escapes it. Hot-swappable at runtime via SetUpstreamProxy.
 	upstream atomic.Pointer[outbound.Pool]
+	// blockWatch counts consecutive blocked responses per host so a repeated
+	// 403/429/503 rotates the upstream instead of staying on a refused IP.
+	blockWatch sync.Map // host -> *blockHit
 	// rewriteRules is the compiled snapshot of the rewrite rules, replaced as a
 	// whole by SetRewriteRules and applied by the sink (rewrite_flow.go).
 	rewriteRules atomic.Pointer[rewrite.Set]
@@ -2896,4 +2899,49 @@ func clip(s string, max int) string {
 		return s
 	}
 	return s[:max] + fmt.Sprintf("\n... [truncated, %d bytes total; full content in the traffic file tree] ...", len(s))
+}
+
+// blockHit is the per-host state of the reactive upstream rotation.
+type blockHit struct {
+	at time.Time
+	n  int
+}
+
+const (
+	blockRotateAfter = 2
+	blockWindow      = 60 * time.Second
+)
+
+// noteBlockStatus rotates the upstream after repeated 403/429/503 for one host.
+// A single block is often a per-endpoint rule; two inside a minute look like an
+// IP ban, so a new source IP is tried. Off when no pool is configured.
+func (t *Traffic) noteBlockStatus(host string, status int) {
+	if host == "" {
+		return
+	}
+	pool := t.upstream.Load()
+	if pool == nil || pool.Len() < 2 {
+		return
+	}
+	switch status {
+	case 403, 429, 503:
+	default:
+		// A 2xx/3xx after a block clears the streak.
+		if status < 400 {
+			t.blockWatch.Delete(host)
+		}
+		return
+	}
+	now := time.Now()
+	v, _ := t.blockWatch.LoadOrStore(host, &blockHit{at: now})
+	h := v.(*blockHit)
+	if now.Sub(h.at) > blockWindow {
+		h.at, h.n = now, 0
+	}
+	h.at = now
+	h.n++
+	if h.n >= blockRotateAfter {
+		h.n = 0
+		pool.Rotate()
+	}
 }

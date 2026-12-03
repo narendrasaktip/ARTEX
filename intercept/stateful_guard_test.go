@@ -464,3 +464,40 @@ func TestStatefulGuardRefusesAttachedValueUploadWithoutBaseline(t *testing.T) {
 		t.Fatal("a mutating upload was recorded as the read-only baseline")
 	}
 }
+
+// A mutating tool waits server-side for a held lease instead of bouncing the
+// error back to the model, and proceeds once the holder releases.
+func TestCheckStatefulToolWaitAcquiresAfterRelease(t *testing.T) {
+	t.Setenv(StatefulGuardEnv, "on")
+	g := NewStatefulTargetGuard()
+	g.RecordBaseline("task-1", "target.lab.local")
+	if ok, _ := g.AcquireMutationLease("task-1", "target.lab.local", 77); !ok {
+		t.Fatal("setup lease failed")
+	}
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		g.ReleaseIntent("task-1", 77)
+	}()
+	ctx := WithStatefulActor(WithStatefulGuard(context.Background(), g), "task-1", 88)
+	input := json.RawMessage(`{"command":"curl -X POST https://target.lab.local/api/v1/mutate -d '{}'"}`)
+	if err := CheckStatefulToolWait(ctx, "Bash", input, "", "", time.Second); err != nil {
+		t.Fatalf("wait should have acquired the lease: %v", err)
+	}
+	sts := g.LeaseStatuses("task-1", "target.lab.local")
+	if len(sts) != 1 || sts[0].HolderIntentID != 88 {
+		t.Fatalf("holder=%+v, want intent 88", sts)
+	}
+}
+
+// With maxWait 0 the call stays non-blocking and still reports the conflict.
+func TestCheckStatefulToolWaitZeroDoesNotBlock(t *testing.T) {
+	t.Setenv(StatefulGuardEnv, "on")
+	g := NewStatefulTargetGuard()
+	g.RecordBaseline("task-1", "target.lab.local")
+	g.AcquireMutationLease("task-1", "target.lab.local", 77)
+	ctx := WithStatefulActor(WithStatefulGuard(context.Background(), g), "task-1", 88)
+	input := json.RawMessage(`{"command":"curl -X POST https://target.lab.local/api/v1/mutate -d '{}'"}`)
+	if err := CheckStatefulToolWait(ctx, "Bash", input, "", "", 0); err == nil {
+		t.Fatal("expected the lease conflict")
+	}
+}

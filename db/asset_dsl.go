@@ -186,8 +186,13 @@ func (p *dslParser) parseAnd() (*astNode, error) {
 		return nil, err
 	}
 	children := []*astNode{left}
-	for p.peek().kind == tkAnd {
-		p.consume()
+	for {
+		k := p.peek().kind
+		if k == tkAnd {
+			p.consume()
+		} else if k != tkBare && k != tkField && k != tkLP {
+			break
+		}
 		right, err := p.parseAtom()
 		if err != nil {
 			return nil, err
@@ -258,7 +263,12 @@ func ParseDSL(s string) (*astNode, error) {
 		return nil, err
 	}
 	if p.peek().kind != tkEOF {
-		return nil, fmt.Errorf("DSL syntax error: unexpected content '%s'", p.peek().kind)
+		t := p.peek()
+		bad := t.kind
+		if t.expr != nil {
+			bad = t.expr.Value
+		}
+		return nil, fmt.Errorf("DSL syntax error: unexpected content '%s'", bad)
 	}
 	return node, nil
 }

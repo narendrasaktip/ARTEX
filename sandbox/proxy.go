@@ -28,6 +28,8 @@ type EgressProxy struct {
 	// browser-shaped header set. HTTPS CONNECT is opaque, so only the tool's
 	// own TLS/HTTP stack applies there.
 	UserAgent  string
+	blockMu    sync.Mutex
+	blockHit   map[string]blockState
 	httpServer *http.Server
 	httpLn     net.Listener
 	socksLn    net.Listener
@@ -144,7 +146,13 @@ func (p *EgressProxy) handlePlainHTTP(w http.ResponseWriter, r *http.Request) {
 		},
 		DisableKeepAlives: true,
 	}
+	if p.blockHit == nil {
+		p.blockHit = map[string]blockState{}
+	}
 	resp, err := tr.RoundTrip(outReq)
+	if err == nil {
+		p.noteBlock(host, resp.StatusCode)
+	}
 	if err != nil {
 		p.Policy.logDecision(host, port, addr.String(), "http", "error", 0)
 		http.Error(w, err.Error(), http.StatusBadGateway)
@@ -159,6 +167,40 @@ func (p *EgressProxy) handlePlainHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(resp.StatusCode)
 	n, _ := io.Copy(w, resp.Body)
 	p.Policy.logDecision(host, port, addr.String(), "http", "allow", n)
+}
+
+type blockState struct {
+	at time.Time
+	n  int
+}
+
+// noteBlock rotates after two 403/429/503 for the same host inside a minute:
+// the tunnel worked, so the address is being refused, not the endpoint.
+func (p *EgressProxy) noteBlock(host string, status int) {
+	if p.Upstreams == nil || p.Upstreams.Len() < 2 {
+		return
+	}
+	p.blockMu.Lock()
+	defer p.blockMu.Unlock()
+	switch status {
+	case 403, 429, 503:
+	default:
+		if status < 400 {
+			delete(p.blockHit, host)
+		}
+		return
+	}
+	now := time.Now()
+	st := p.blockHit[host]
+	if now.Sub(st.at) > time.Minute {
+		st = blockState{}
+	}
+	st.at, st.n = now, st.n+1
+	if st.n >= 2 {
+		st.n = 0
+		p.Upstreams.Rotate()
+	}
+	p.blockHit[host] = st
 }
 
 // ServeSOCKS5 accepts RFC 1928 SOCKS5 TCP CONNECT connections on ln using the same Policy.
