@@ -171,6 +171,39 @@ func (l *targetList) scanStrings(input []byte) {
 // shellMeta are the characters that end a word for an unquoted shell.
 const shellMeta = `|;&(){},\`
 
+// reProxyFlag matches a proxy flag and the separator after it: curl's -x /
+// --proxy. The value is blanked before target scanning, because the proxy is
+// not the target and needs no scope entry or mutation baseline.
+var reProxyFlag = regexp.MustCompile(`(?:^|[\s;|&])(?:--proxy|-x)(?:[ \t]*=[ \t]*|[ \t]+)`)
+
+// blankProxyArgs removes proxy-flag values from b in place. Only values shaped
+// like a URL or host:port are removed, so ssh -x (a boolean) and bash -x keep
+// their following host/script.
+func blankProxyArgs(b []byte) {
+	for _, m := range reProxyFlag.FindAllIndex(b, -1) {
+		i := m[1]
+		if i >= len(b) {
+			continue
+		}
+		q := byte(0)
+		if b[i] == '\'' || b[i] == '"' {
+			q = b[i]
+			i++
+		}
+		start := i
+		for i < len(b) && b[i] != q && (q != 0 || (b[i] != ' ' && b[i] != '\t' && !strings.ContainsRune(shellMeta, rune(b[i])))) {
+			i++
+		}
+		val := string(b[start:i])
+		if !strings.Contains(val, "://") && !reHostPort.MatchString(val) && !(strings.Contains(val, ":") && reIPv4.MatchString(val)) {
+			continue
+		}
+		for j := start; j < i; j++ {
+			b[j] = ' '
+		}
+	}
+}
+
 // urlHosts returns the readings of the authority of a URL found in a command.
 // Whether the URL is quoted decides how its authority is read when a shell
 // character sits in it: 'http://a.example;@b.example/' names b.example to the
@@ -215,6 +248,7 @@ func (l *targetList) scan(s string) {
 		return
 	}
 	b := []byte(s)
+	blankProxyArgs(b)
 	blank := func(from, to int) {
 		for i := from; i < to; i++ {
 			b[i] = ' '

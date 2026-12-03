@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -499,5 +500,18 @@ func TestCheckStatefulToolWaitZeroDoesNotBlock(t *testing.T) {
 	input := json.RawMessage(`{"command":"curl -X POST https://target.lab.local/api/v1/mutate -d '{}'"}`)
 	if err := CheckStatefulToolWait(ctx, "Bash", input, "", "", 0); err == nil {
 		t.Fatal("expected the lease conflict")
+	}
+}
+
+// The curl -x proxy is not a target: it must not need its own baseline or lease.
+func TestClassifyIgnoresCurlProxyHost(t *testing.T) {
+	cmd := `curl -sk -x http://artex-egress-3:3128 -X POST 'https://botakstore.com/api/v1/login' -d '{}'`
+	input := json.RawMessage(`{"command":` + strconv.Quote(cmd) + `}`)
+	hosts, mutating := ClassifyHTTPAction("Bash", input, "", "")
+	if !mutating {
+		t.Fatal("POST was not classified as mutating")
+	}
+	if len(hosts) != 1 || hosts[0] != "botakstore.com" {
+		t.Fatalf("hosts=%v, want only botakstore.com", hosts)
 	}
 }

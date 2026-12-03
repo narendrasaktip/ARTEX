@@ -730,7 +730,7 @@ func TestDerivedExemptionsFollowConfig(t *testing.T) {
 	if n := g.res.total(); n != 0 {
 		t.Fatalf("%d lookups for derived exemptions, want none", n)
 	}
-	if got := g.store.outcomes(); !slices.Equal(got, []string{"allowed/exempt", "allowed/exempt", "allowed/exempt"}) {
+	if got := g.store.outcomes(); !slices.Equal(got, []string{"allowed/exempt", "allowed/exempt"}) {
 		t.Fatalf("logged rows = %v, want one first-use row per endpoint", got)
 	}
 
