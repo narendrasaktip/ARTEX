@@ -1778,6 +1778,36 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
                               })}
                             </div>
                           )}
+                          {rotation.recent_calls.length > 0 && (
+                            <div className="grid gap-1 border-t pt-2">
+                              <span className="font-medium text-muted-foreground">{t("Recent calls")}</span>
+                              {rotation.recent_calls.map((call, i) => (
+                                <div key={`${call.ts}-${i}`} className="flex items-center gap-2">
+                                  <span className="w-10 shrink-0 text-muted-foreground tabular-nums">
+                                    {new Date(call.ts).toLocaleTimeString(intlLocale, {
+                                      hour: "2-digit",
+                                      minute: "2-digit",
+                                      second: "2-digit",
+                                    })}
+                                  </span>
+                                  <span className="w-14 shrink-0 font-mono text-muted-foreground">
+                                    {call.worker_slot}
+                                  </span>
+                                  <span className="min-w-0 flex-1 truncate">{call.profile_name || t("unknown")}</span>
+                                  <span className="hidden min-w-0 max-w-24 truncate text-muted-foreground sm:block">
+                                    {call.model}
+                                  </span>
+                                  <span
+                                    className={cn(
+                                      "size-1.5 shrink-0 rounded-full",
+                                      call.status === "error" ? "bg-destructive" : "bg-emerald-500",
+                                    )}
+                                    title={call.status}
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                          )}
                           {rotation.fact_profiles.length > 0 && (
                             <div className="grid gap-1 border-t pt-2">
                               <span className="font-medium text-muted-foreground">{t("Recent fact runs")}</span>

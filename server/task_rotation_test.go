@@ -77,6 +77,9 @@ func TestTaskLLMRotationProof(t *testing.T) {
 	if got.Slots[0].Calls != 2 {
 		t.Fatalf("slot call count=%d, want 2", got.Slots[0].Calls)
 	}
+	if len(got.RecentCalls) != 3 || got.RecentCalls[0].ProfileName != "rot-a" || got.RecentCalls[0].WorkerSlot != "work#1" {
+		t.Fatalf("recent calls=%+v", got.RecentCalls)
+	}
 }
 
 // Rotation off must not claim success even when several profiles were used.

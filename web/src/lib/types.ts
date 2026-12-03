@@ -756,6 +756,13 @@ export interface TaskRotationFactProfile {
   profile_name: string;
   ts: string;
 }
+export interface TaskRotationCall {
+  ts: string;
+  worker_slot: string;
+  profile_name: string;
+  model: string;
+  status: string;
+}
 export interface TaskRotationState {
   rotate: boolean;
   source: "task_chain" | "global_pool" | "off";
@@ -763,6 +770,7 @@ export interface TaskRotationState {
   slots: TaskRotationSlot[];
   proof: TaskRotationProof;
   fact_profiles: TaskRotationFactProfile[];
+  recent_calls: TaskRotationCall[];
 }
 
 // ---- Agent triggers (P3 scheduling, custom agents only) ----

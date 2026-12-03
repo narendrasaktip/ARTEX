@@ -162,6 +162,7 @@ type taskRotationState struct {
 	Slots        []taskRotationSlot   `json:"slots"`
 	Proof        taskRotationProof    `json:"proof"`
 	FactProfiles []db.LLMFactProfile  `json:"fact_profiles"`
+	RecentCalls  []db.LLMSlotCall     `json:"recent_calls"`
 }
 
 // taskLLMRotationHandler proves whether profile rotation is configured and,
@@ -179,7 +180,7 @@ func (s *Server) taskLLMRotationHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	state := t.llmStateSnapshot()
-	out := taskRotationState{Rotate: state.Rotate, Members: []taskRotationMember{}, Slots: []taskRotationSlot{}, FactProfiles: []db.LLMFactProfile{}}
+	out := taskRotationState{Rotate: state.Rotate, Members: []taskRotationMember{}, Slots: []taskRotationSlot{}, FactProfiles: []db.LLMFactProfile{}, RecentCalls: []db.LLMSlotCall{}}
 	out.Proof.Profiles = []db.LLMProfileCount{}
 	out.Proof.SlotProfiles = []db.LLMSlotProfile{}
 
@@ -267,7 +268,10 @@ func (s *Server) taskLLMRotationHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	out.FactProfiles = facts
-	_ = calls
+	if len(calls) > 30 {
+		calls = calls[:30]
+	}
+	out.RecentCalls = calls
 	out.Proof.Profiles = counts
 	out.Proof.SlotProfiles = bySlot
 	out.Proof.Calls = 0
