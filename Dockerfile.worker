@@ -24,7 +24,7 @@ RUN set -eux; \
       nmap openssh-client perl python3 python3-pip procps whois masscan dirb \
       whatweb wapiti fierce hydra john socat tcpdump smbclient ldap-utils snmp \
       proxychains4 sshpass wafw00f gobuster wfuzz sslscan testssl.sh python-is-python3 \
-      dnsrecon dnsenum python3-impacket python3-paramiko python3-scapy libpcap0.8; \
+      dnsrecon dnsenum python3-impacket python3-paramiko python3-scapy libpcap0.8 xz-utils; \
     rm -rf /var/lib/apt/lists/*; \
     groupadd -g 10001 exec; \
     useradd -u 10001 -g 10001 -d /home/exec -m -s /bin/bash exec; \
@@ -32,6 +32,43 @@ RUN set -eux; \
     chown -R 10001:10001 /workspace /home/exec /app/data; \
     find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 
+# Node 22 (bookworm's apt node is 18) from the official tarball, same pin and
+# digest as the panel image. Agents need it for JS analysis and browser tooling.
+ARG TARGETARCH
+ARG NODE_VERSION=22.23.4
+ARG NODE_SHA256_AMD64=1805bcd35e6815559bd2eb97db438d3fdb0eb3a5e6a977b7c1badca76337e9ce
+ARG NODE_SHA256_ARM64=6287aa46b6c375d816e63ae66d024fbbfd70404825aabdfdf898a970871d2f4b
+RUN set -eux; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) NODE_ARCH=x64; want="$NODE_SHA256_AMD64" ;; \
+      arm64) NODE_ARCH=arm64; want="$NODE_SHA256_ARM64" ;; \
+      *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    base="https://nodejs.org/dist/v${NODE_VERSION}"; \
+    asset="node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz"; \
+    curl -fsSL "$base/$asset" -o "/tmp/$asset"; \
+    got="$(sha256sum "/tmp/$asset" | cut -d' ' -f1)"; \
+    [ "$want" = "$got" ] || { echo "checksum mismatch for $asset" >&2; exit 1; }; \
+    tar -xJf "/tmp/$asset" -C /usr/local --strip-components=1 --no-same-owner; \
+    rm -f "/tmp/$asset"; \
+    node --version; npm --version
+# Browser automation for JS-heavy targets: Playwright with its Chromium and system
+# dependencies, plus Puppeteer with its own pinned Chrome. Browsers and global
+# modules live under /opt, world-readable for uid 10001 and outside the read-only
+# rootfs write paths. Agents launch with --no-sandbox (setuid bits are stripped).
+ARG PLAYWRIGHT_VERSION=1.64.1
+ARG PUPPETEER_VERSION=26.0.0
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
+    PUPPETEER_CACHE_DIR=/opt/puppeteer \
+    NODE_PATH=/usr/local/lib/node_modules
+RUN set -eux; \
+    mkdir -p /opt/ms-playwright /opt/puppeteer; \
+    npm install -g "playwright@${PLAYWRIGHT_VERSION}" "puppeteer@${PUPPETEER_VERSION}"; \
+    playwright install --with-deps chromium; \
+    chmod -R a+rX /opt/ms-playwright /opt/puppeteer; \
+    node -e "require('puppeteer')"; \
+    playwright --version; \
+    rm -rf /var/lib/apt/lists/*
 # Scripts and wordlists the prompts reference (e.g. /app/skills/api-recon/wordlists).
 COPY skills/ /app/skills/
 # Python libraries the usual recon/parse one-liners import; no pip at runtime.
@@ -50,7 +87,7 @@ RUN chmod 0755 /usr/local/bin/artex-exec-wrap; \
     test "$(nuclei -tl -silent -duc | wc -l)" -gt 10000; \
     for b in curl nmap nuclei httpx subfinder katana ffuf dalfox sqlmap whatweb wapiti fierce \
              wafw00f hydra john socat masscan dirb proxychains4 sshpass gobuster \
-             wfuzz sslscan testssl dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun python3 jq; do \
+             wfuzz sslscan testssl dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun python3 jq node npm playwright; do \
       command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }; done; \
     test -f /app/skills/api-recon/wordlists/api.txt
 
