@@ -166,6 +166,32 @@ func (s *ExplorationStore) PlanningAllowed(ctx context.Context, now time.Time) (
 	return p.NextCheck != nil && !now.Before(*p.NextCheck), nil
 }
 
+// AutoWaitIDs returns up to max real blockers a planner round can wait on when
+// it dispatched nothing and declared nothing: paused intents and blocked intents
+// with a recorded reason. Deterministic order so the stored wait is stable.
+func (s *ExplorationStore) AutoWaitIDs(ctx context.Context, max int) ([]int64, error) {
+	if max <= 0 || max > 32 {
+		max = 32
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM exploration_nodes
+		WHERE exploration_id=$1 AND kind='intent'
+		  AND (state='paused' OR (state='blocked' AND COALESCE(blocked_reason,'')<>''))
+		ORDER BY id LIMIT $2`, s.expID, max)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // A wait declaration must cite real, same-task prerequisites. Prose alone never
 // constitutes a wait, and exhausted work is not a prerequisite or completion.
 // This checks the existence of the blocker; its relevance is still a planning

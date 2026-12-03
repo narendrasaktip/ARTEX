@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"iter"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -451,5 +453,76 @@ func TestWindowFilterChargesMaxTokens(t *testing.T) {
 	}
 	if small.calls != 0 {
 		t.Fatalf("sent a request whose prompt+max_tokens cannot fit the window (calls=%d)", small.calls)
+	}
+}
+
+// A member's MaxConcurrent bounds in-flight calls per profile: a third call
+// waits for a slot instead of piling onto the key.
+type blockingProv struct {
+	entered chan struct{}
+	release chan struct{}
+	active  atomic.Int32
+	peak    atomic.Int32
+}
+
+func (b *blockingProv) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	return func(yield func(llm.StreamEvent, error) bool) {
+		for ev, err := range func(yield func(llm.StreamEvent, error) bool) {
+			msg, s, u, e := b.Complete(ctx, req)
+			_ = msg
+			_ = s
+			_ = u
+			if e != nil {
+				yield(llm.StreamEvent{}, e)
+			}
+		} {
+			if !yield(ev, err) {
+				return
+			}
+		}
+	}
+}
+
+func (b *blockingProv) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	n := b.active.Add(1)
+	for {
+		p := b.peak.Load()
+		if n <= p || b.peak.CompareAndSwap(p, n) {
+			break
+		}
+	}
+	b.entered <- struct{}{}
+	select {
+	case <-b.release:
+	case <-ctx.Done():
+	}
+	b.active.Add(-1)
+	return llm.Message{Role: "assistant"}, "end_turn", llm.Usage{}, nil
+}
+
+func TestCompleteCapsInFlightPerProfile(t *testing.T) {
+	b := &blockingProv{entered: make(chan struct{}, 8), release: make(chan struct{})}
+	p := New([]*Member{{ID: 1, Prov: b, MaxConcurrent: 2}}, nil)
+	var wg sync.WaitGroup
+	for i := 0; i < 3; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, _, _, err := p.Complete(context.Background(), llm.CompletionRequest{}); err != nil {
+				t.Errorf("complete: %v", err)
+			}
+		}()
+	}
+	<-b.entered
+	<-b.entered
+	select {
+	case <-b.entered:
+		t.Fatal("third call entered while the cap was 2")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(b.release)
+	wg.Wait()
+	if got := b.peak.Load(); got > 2 {
+		t.Fatalf("peak in-flight=%d, want <=2", got)
 	}
 }

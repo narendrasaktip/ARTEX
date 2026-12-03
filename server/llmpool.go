@@ -3,6 +3,9 @@ package server
 import (
 	"context"
 	"log/slog"
+	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -256,7 +259,19 @@ func (s *Server) poolMember(p *db.LLMProfile, rank int) *llmpool.Member {
 		// compaction math, which would let an 8K profile accept a 16K request
 		// and then 400 without failover.
 		WindowTokens: cfg.ContextWindowTokens(), Prov: prov,
+		MaxConcurrent: llmMaxConcurrent(),
 	}
+}
+
+// llmMaxConcurrent caps in-flight requests per profile. ARTEX_LLM_MAX_CONCURRENT
+// is the operator's key limit (e.g. a gateway that freezes a key above four
+// simultaneous requests); 0 keeps it unlimited.
+func llmMaxConcurrent() int {
+	n, err := strconv.Atoi(strings.TrimSpace(os.Getenv("ARTEX_LLM_MAX_CONCURRENT")))
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
 }
 
 // poolChain reads the failover chain from the DB. headID/headProv/headCfg describe
@@ -294,6 +309,7 @@ func (s *Server) poolChain(headID int64, headProv llm.Provider, headCfg agent.Co
 		ID: head.ID, Name: head.Name, Model: head.Model, Format: head.Format,
 		Priority: head.Priority, Active: head.IsDefault, Rank: llmpool.RankActive,
 		WindowTokens: headCfg.ContextWindowTokens(), Prov: headProv,
+		MaxConcurrent: llmMaxConcurrent(),
 	}}
 	for _, p := range profs {
 		if p.ID == headID {

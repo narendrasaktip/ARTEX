@@ -33,7 +33,13 @@ type Member struct {
 	// WindowTokens is the profile's context window in tokens. A member whose
 	// window can't hold the request is skipped rather than made to fail on it.
 	WindowTokens int
-	Prov         llm.Provider
+	// MaxConcurrent caps in-flight requests on this profile (0 = unlimited).
+	// Each profile is usually one provider key, and some gateways freeze a key
+	// above a small number of simultaneous requests.
+	MaxConcurrent int
+	Prov          llm.Provider
+	// sem is built from MaxConcurrent by New and bounds in-flight calls.
+	sem chan struct{}
 }
 
 // RankActive is the Rank the caller gives the chain head (the active profile, or
@@ -74,7 +80,27 @@ func New(members []*Member, health *Registry) *Pool {
 	if health == nil {
 		health = NewRegistry(nil, nil)
 	}
+	for _, m := range members {
+		if m.MaxConcurrent > 0 {
+			m.sem = make(chan struct{}, m.MaxConcurrent)
+		}
+	}
 	return &Pool{members: members, health: health}
+}
+
+// acquire takes one in-flight slot for this profile, waiting for a free slot
+// (never failing over to another profile just because this one is busy). The
+// returned func must be called exactly once. ctx cancellation is surfaced.
+func (m *Member) acquire(ctx context.Context) (func(), error) {
+	if m.sem == nil {
+		return func() {}, nil
+	}
+	select {
+	case m.sem <- struct{}{}:
+		return func() { <-m.sem }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // Members returns the chain in order (read-only).
@@ -97,6 +123,11 @@ func (p *Pool) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[
 	return func(yield func(llm.StreamEvent, error) bool) {
 		var lastErr error
 		for i, m := range order {
+			release, aerr := m.acquire(ctx)
+			if aerr != nil {
+				yield(llm.StreamEvent{}, aerr)
+				return
+			}
 			emitted := false
 			var failed error
 			for ev, err := range m.Prov.Stream(ctx, req) {
@@ -106,12 +137,15 @@ func (p *Pool) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[
 				}
 				emitted = true
 				if !yield(ev, err) {
+					release()
 					return // caller stopped consuming (cancel / early exit)
 				}
 				if err != nil {
+					release()
 					return // terminal error already handed to the caller
 				}
 			}
+			release()
 			if failed == nil {
 				p.health.RecordCall(ctx, m.ID, true, false, nil) // completed: Pass
 				return
@@ -143,7 +177,12 @@ func (p *Pool) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Mes
 	order := p.order(req)
 	var lastErr error
 	for i, m := range order {
+		release, aerr := m.acquire(ctx)
+		if aerr != nil {
+			return llm.Message{}, "", llm.Usage{}, aerr
+		}
 		msg, sr, usage, err := m.Prov.Complete(ctx, req)
+		release()
 		if err == nil {
 			p.health.RecordCall(ctx, m.ID, false, false, nil) // Pass
 			return msg, sr, usage, nil

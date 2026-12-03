@@ -82,3 +82,39 @@ func mustPlanningGoal(t *testing.T, d *DB, exp int64) int64 {
 	}
 	return id
 }
+
+// A round that dispatched nothing can wait on a real blocked intent instead of
+// erroring; intents without a recorded reason are not blockers.
+func TestAutoWaitIDsOnlyRealBlockers(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	task, err := d.CreateTask("auto wait", "unfinished comparison", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.DeleteTask(task.ID)
+	s := d.Exploration(task.ExplorationID)
+	blocked, err := s.AddIntent(map[string]any{"summary": "waiting on auth"}, 0, nil, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetIntentBlockedReason(blocked, "missing credential"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.AddIntent(map[string]any{"summary": "plain open"}, 0, nil, "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := s.AutoWaitIDs(t.Context(), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || ids[0] != blocked {
+		t.Fatalf("ids=%v, want only blocked intent %d", ids, blocked)
+	}
+	if _, err = s.ValidatePlanningWait(t.Context(), ids, "automatic", time.Now()); err != nil {
+		t.Fatalf("auto wait must validate: %v", err)
+	}
+}

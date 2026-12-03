@@ -228,6 +228,16 @@ func (p *Planner) checkPlanningProgress(ctx context.Context, ts *db.ExplorationS
 		}
 		toolErrors = append(toolErrors, "waiting declaration became invalid: "+err.Error())
 	}
+	// A round can also end with no dispatch and no declaration, commonly when
+	// the provider briefly dropped. If real paused/blocked work exists, record
+	// that wait automatically instead of surfacing a no-progress error that
+	// only retries 30s later.
+	if ids, err := ts.AutoWaitIDs(ctx, 8); err == nil && len(ids) > 0 {
+		reason := "automatic wait: no dispatchable work; remaining work depends on paused/blocked intents"
+		if next, verr := ts.ValidatePlanningWait(ctx, ids, reason, time.Now()); verr == nil {
+			return ts.SavePlanningProgress(ctx, after, "waiting", reason, &next)
+		}
+	}
 	detail := fmt.Sprintf("open_goals=%d ready=%d running=%d; terminal=%s. No valid wait was registered. Use add_intent for a useful non-duplicate authorized step, or report_planning_wait with existing prerequisite IDs. Do not mark unmet goals complete.", after.OpenGoals, after.Ready, after.Running, terminal)
 	if len(toolErrors) > 0 {
 		detail += " Tool failures: " + strings.Join(toolErrors, "; ")
