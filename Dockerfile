@@ -183,7 +183,7 @@ RUN set -eux; \
     enum4linux-ng jwt_tool nxc frida objection hashcat xxd binwalk checksec apktool mitmproxy \
     sstimap commix smuggler cloud_enum certipy bloodhound-python subjack linpeas \
     sliver-server sliver-client chisel ligolo-agent ligolo-proxy \
-    secretsdump dpapi dpapidump getST getTGT getNPUsers getUserSPNs ticketer ticketConverter \
+    secretsdump dpapi dpapidump getST getTGT GetNPUsers GetUserSPNs ticketer ticketConverter \
     goldenPac raiseChild regsecrets reg dacledit owneredit rbcd addcomputer changepasswd \
     lookupsid samrdump wmiexec psexec smbclient ntlmrelayx mssqlclient pypykatz lsassy donpapi \
     pwsh monkey365; do \

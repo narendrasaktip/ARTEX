@@ -143,7 +143,7 @@ RUN chmod 0755 /usr/local/bin/artex-exec-wrap; \
     interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection \
     sstimap commix smuggler cloud_enum subjack linpeas sliver-server sliver-client certipy bloodhound-python \
     bbot chisel ligolo-agent ligolo-proxy \
-    secretsdump dpapi dpapidump getST getTGT getNPUsers getUserSPNs ticketer ticketConverter \
+    secretsdump dpapi dpapidump getST getTGT GetNPUsers GetUserSPNs ticketer ticketConverter \
     goldenPac raiseChild regsecrets reg dacledit owneredit rbcd addcomputer changepasswd \
     lookupsid samrdump wmiexec psexec smbclient ntlmrelayx mssqlclient pypykatz lsassy donpapi \
     pwsh monkey365; do \

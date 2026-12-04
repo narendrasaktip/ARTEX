@@ -376,6 +376,7 @@ set -eux; \
     for f in /opt/pytools/bin/*.py; do \
       s="$(basename "$f" .py)"; \
       printf '#!/bin/sh\nexec /opt/pytools/bin/python /opt/pytools/bin/%s.py "$@"\n' "$s" > "/out/$s"; \
+      ln -sf "$s" "/out/impacket-$s"; \
     done; \
     # Same for the two creds parsers: their console scripts land in the venv bin.
     for s in pypykatz lsassy; do \
@@ -426,7 +427,7 @@ set -eux; \
     interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection \
     sstimap commix smuggler cloud_enum certipy bloodhound-python subjack linpeas \
     sliver-server sliver-client chisel ligolo-agent ligolo-proxy \
-    secretsdump dpapi dpapidump getST getTGT getNPUsers getUserSPNs ticketer ticketConverter \
+    secretsdump dpapi dpapidump getST getTGT GetNPUsers GetUserSPNs ticketer ticketConverter \
     goldenPac raiseChild regsecrets reg dacledit owneredit rbcd addcomputer changepasswd \
     lookupsid samrdump wmiexec psexec smbclient ntlmrelayx mssqlclient pypykatz lsassy donpapi \
     pwsh monkey365; do \
