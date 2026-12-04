@@ -154,14 +154,14 @@ type Engine struct {
 	plannerRound sync.Map // taskID -> int, planner round counter (for UI round separators)
 
 	// Task-level timeout (see docs/task-timeout-and-settle-design.md):
-	settling     sync.Map // taskID -> bool, the task has entered the settlement sequence (stop dispatching/claiming intents)
-	deadline     sync.Map // taskID -> int64 unix, absolute deadline (stamped on first run; 0/missing = no limit)
-	stamped      sync.Map // taskID -> bool, whether first_run_at has been stamped (once per process)
-	inflight     sync.Map // taskID -> *int64, count of in-flight planner.Plan + worker.Execute (for drain)
+	settling sync.Map // taskID -> bool, the task has entered the settlement sequence (stop dispatching/claiming intents)
+	deadline sync.Map // taskID -> int64 unix, absolute deadline (stamped on first run; 0/missing = no limit)
+	stamped  sync.Map // taskID -> bool, whether first_run_at has been stamped (once per process)
+	inflight sync.Map // taskID -> *int64, count of in-flight planner.Plan + worker.Execute (for drain)
 	// workerSlots is the number of worker loops actually spawned per task, so a
 	// raised per-task worker count can be applied live (ScaleWorkers) instead of
 	// waiting for the next engine.Run.
-	workerSlots sync.Map // taskID -> int64
+	workerSlots  sync.Map // taskID -> int64
 	coordStarted sync.Map // taskID -> bool, whether the deadline coordinator has started (deduplicated across Run/reload)
 	budgets      sync.Map // taskID -> *agent.BudgetLedger, run budget meter (nil = no budget configured; see engine_budget.go)
 

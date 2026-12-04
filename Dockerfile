@@ -86,11 +86,14 @@ LABEL org.opencontainers.image.title="ARTEX" \
       org.opencontainers.image.revision="${ARTEX_REVISION}"
 # Common tools: ripgrep / curl / vim, plus a set of recon staples (add/remove as needed).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates ripgrep curl wget vim git jq unzip xz-utils \
-      dnsutils iputils-ping netcat-openbsd inetutils-telnet whois nmap \
-      arp-scan arping fping iproute2 netdiscover net-tools nfs-common \
-      python3-impacket python3-paramiko python3-scapy rpcbind sqlite3 xxd \
-      hashcat hydra john ncrack openssh-client ssh-audit sshpass \
+    ca-certificates ripgrep curl wget vim git jq unzip xz-utils \
+    dnsutils iputils-ping netcat-openbsd inetutils-telnet whois nmap \
+    arp-scan arping fping iproute2 netdiscover net-tools nfs-common \
+    python3-impacket python3-paramiko python3-scapy rpcbind sqlite3 xxd \
+    hashcat hydra john ncrack openssh-client ssh-audit sshpass \
+    binutils file openssl binwalk checksec apktool mitmproxy \
+    default-jre-headless ruby ruby-dev gcc make python3-venv pipx \
+    python3.11 \
     && rm -rf /var/lib/apt/lists/*
 # Python packages needed by agent-generated scripts
 RUN pip install --no-cache-dir --break-system-packages \
@@ -148,8 +151,16 @@ RUN set -eux; \
     ln -s /opt/exploitdb/searchsploit /usr/local/bin/searchsploit; \
     ln -s /opt/metasploit-framework/bin/msfconsole /usr/local/bin/msfconsole; \
     ln -s /opt/metasploit-framework/bin/msfvenom /usr/local/bin/msfvenom; \
+    mkdir -p /usr/share/wordlists; \
+    ln -s /opt/wordlists/rockyou.txt /usr/share/wordlists/rockyou.txt; \
     nuclei -version >/dev/null; httpx -version; subfinder -version; katana -version; \
     ffuf -V >/dev/null; dalfox --version >/dev/null; sqlmap --version >/dev/null; \
+    for b in interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap \
+    enum4linux-ng jwt_tool nxc frida objection hashcat xxd binwalk checksec apktool mitmproxy; do \
+    command -v "$b" >/dev/null || { echo "panel image is missing $b" >&2; exit 1; }; done; \
+    jadx --version >/dev/null; \
+    java -jar /opt/ysoserial/ysoserial-all.jar 2>&1 | grep -q ysoserial; \
+    /opt/pytools/bin/python -c 'import impacket, ldap3'; \
     templates="$(nuclei -tl -silent -duc | wc -l)"; \
     echo "nuclei templates visible at build time: $templates"; \
     test "$templates" -gt 10000

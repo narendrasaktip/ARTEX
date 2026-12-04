@@ -420,6 +420,8 @@ var builtinSkillVisibility = map[string][]string{
 	"cloud-k8s":        {"pentest", "worker"},
 	"active-directory": {"pentest", "worker"},
 	"mobile":           {"pentest", "worker"},
+	"api-security":     {"pentest", "worker"},
+	"bbot-recon":       {"pentest", "worker"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default

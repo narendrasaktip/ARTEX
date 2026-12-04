@@ -205,18 +205,21 @@ done
 # Fail here rather than in a live task: the worker prompt names these tools and
 # the skills wordlists, so a silent build regression must stop the deploy.
 docker run --rm --entrypoint sh artex-worker:local -c '
-  for b in curl nmap nuclei httpx subfinder katana ffuf dalfox sqlmap whatweb wapiti fierce wafw00f hydra john socat masscan dirb proxychains4 sshpass gobuster wfuzz sslscan testssl dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun python3 jq node npm playwright searchsploit; do
+  for b in curl nmap nuclei httpx subfinder katana ffuf dalfox sqlmap whatweb wapiti fierce wafw00f hydra john socat masscan dirb proxychains4 sshpass gobuster wfuzz sslscan testssl dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun python3 jq node npm playwright searchsploit hashcat xxd binwalk checksec apktool mitmproxy java ruby gcc make pipx unzip interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection; do
     command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }
   done
-  # metasploit ships amd64 only; HOME must be writable for its config root.
+  # metasploit and kerbrute ship amd64 only; HOME must be writable for msf config.
   if [ "$(dpkg --print-architecture)" = amd64 ]; then
-    for b in msfconsole msfvenom; do
+    for b in msfconsole msfvenom kerbrute; do
       command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }
     done
     HOME=/tmp msfconsole --version >/dev/null
   fi
   node -e "require(\"puppeteer\")"
   python3 -c "import aiohttp"
+  test -s /usr/share/wordlists/rockyou.txt
+  jadx --version >/dev/null
+  java -jar /opt/ysoserial/ysoserial-all.jar 2>&1 | grep -q ysoserial
   test -f /app/skills/api-recon/wordlists/api.txt' >/dev/null
 # A fork migration once occupied version 0024, which upstream later shipped as
 # its own 0024. The server refuses to start when an applied version's file name

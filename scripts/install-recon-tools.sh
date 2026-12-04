@@ -4,8 +4,9 @@
 # Shared by the panel image (Dockerfile) and the sandbox worker (Dockerfile.worker),
 # so both ship the same tools and the digests live in one place.
 # Outputs: /out/<binaries>, /opt/sqlmap, /opt/exploitdb, /opt/metasploit-framework,
-# /opt/nuclei-templates.
-# Needs: curl git unzip ca-certificates dpkg. Requires TARGETARCH.
+# /opt/nuclei-templates, /opt/jadx, /opt/ysoserial, /opt/wordlists, /opt/pytools,
+# /opt/pipx, /opt/{gopherus,ssrfmap,enum4linux-ng,jwt_tool,netexec}.
+# Needs: curl git unzip ca-certificates dpkg python3-venv pipx java. Requires TARGETARCH.
 set -eu
 NUCLEI_VERSION="${NUCLEI_VERSION:-v3.11.1}"
 NUCLEI_SHA256_AMD64="${NUCLEI_SHA256_AMD64:-ea63d4ae232808cd7c6bc00d0142428e231fab59dae01042246097d195835ab6}"
@@ -48,6 +49,7 @@ MSF_VERSION="${MSF_VERSION:-6.5.14~20261203055653.git.7.acedcfe~1rapid7-1}"
 MSF_SHA256_AMD64="${MSF_SHA256_AMD64:-e4ce9d20367b38ce600f670226b9653a760284b5824a5e7fc3d1e0444ad60199}"
 apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl git unzip dpkg zstd \
+      python3-venv pipx default-jre-headless \
     && rm -rf /var/lib/apt/lists/*
 set -eux; \
     case "${TARGETARCH:-amd64}" in \
@@ -132,6 +134,114 @@ else
   # Empty dir so the downstream COPY --from=tools never fails on arm64.
   mkdir -p /opt/metasploit-framework
 fi
+
+# ------------------------------------------ skill-named tooling (see skills/) ---
+# Every binary below is named by a shipped SKILL.md. Same rules as above: pinned
+# version, pinned per-arch digest, install under /opt (rootfs is read-only at
+# runtime and HOME is not writable), wrapper in /out.
+INTERACTSH_VERSION="${INTERACTSH_VERSION:-v1.4.1}"
+INTERACTSH_SHA256_AMD64="${INTERACTSH_SHA256_AMD64:-1b7e2f1c2f61b36b8d3ce9857f0f338ad7dba47c32274465c77e868bcbc5eeeb}"
+INTERACTSH_SHA256_ARM64="${INTERACTSH_SHA256_ARM64:-53cb19b97fa39ffe152903f61ca0359a2a98b413e9d1d78250d604f0f4308579}"
+GOWITNESS_VERSION="${GOWITNESS_VERSION:-3.2.2}"
+GOWITNESS_SHA256_AMD64="${GOWITNESS_SHA256_AMD64:-063ac21063ec96992a9bd7216bf05b3e96afa01a05e1a908490a2b42f573a12a}"
+GOWITNESS_SHA256_ARM64="${GOWITNESS_SHA256_ARM64:-207f4abd2e6129f601346e44a3768e0549dd39a4498ee8602b1774b1a100c477}"
+KERBRUTE_VERSION="${KERBRUTE_VERSION:-v1.0.3}"
+KERBRUTE_SHA256_AMD64="${KERBRUTE_SHA256_AMD64:-710a9d2653c8bd3689e451778dab9daec0de4c4c75f900788ccf23ef254b122a}"
+JADX_VERSION="${JADX_VERSION:-v1.5.7}"
+JADX_SHA256="${JADX_SHA256:-1755e4242ade71a077438723689f404079592ec7764a3a0572f98fef94ebcbf3}"
+KUBECTL_VERSION="${KUBECTL_VERSION:-v1.37.3}"
+KUBECTL_SHA256_AMD64="${KUBECTL_SHA256_AMD64:-9a1b55af2795b25dd288dbef62387db9b5530087ab918d28c6ad067f2e3cb07c}"
+KUBECTL_SHA256_ARM64="${KUBECTL_SHA256_ARM64:-da160b41491cc5c5e575d78bb665810fb900f70fad666d834094b24ec56d304f}"
+YSOSERIAL_VERSION="${YSOSERIAL_VERSION:-v0.0.6}"
+YSOSERIAL_SHA256="${YSOSERIAL_SHA256:-2c9bddd6a1a4ec66c1078ea97dacb61eb66d1c41aec7b6d21e3c72214ce170f1}"
+ROCKYOU_SHA256="${ROCKYOU_SHA256:-6dfa76aa0e02303994fd1062d0ac983f0b69ece5474d85a5bba36362e19c1076}"
+NEXEC_COMMIT="${NEXEC_COMMIT:-f271609f5d3d59f3c7cb43246030cb09e19cd0d5}"
+JWT_TOOL_COMMIT="${JWT_TOOL_COMMIT:-3bc7407cf2222d6a821dcc19c776e5a1b1cb9a9b}"
+ENUM4LINUX_NG_COMMIT="${ENUM4LINUX_NG_COMMIT:-288826fd9ee89b61d846e59f17b77bae4fb671ee}"
+GOPHERUS_COMMIT="${GOPHERUS_COMMIT:-90a2fd5799342bbd493966ed95ed2489068ea568}"
+SSRFMAP_COMMIT="${SSRFMAP_COMMIT:-290e07d75c52d68e021b6d0b4200c2a41ea20365}"
+
+# Bare-binary assets (no archive) need their own helper: fetch() assumes tar.
+fetchbin() { url="$1"; want="$2"; name="$3"; \
+  curl -fsSL "$url" -o "/tmp/$name"; \
+  if [ -z "$want" ]; then echo "no pinned digest $name" >&2; exit 1; fi; \
+  got="$(sha256sum "/tmp/$name" | cut -d' ' -f1)"; \
+  if [ "$want" != "$got" ]; then echo "checksum mismatch $name: want $want got $got" >&2; exit 1; fi; \
+  install -m 0755 "/tmp/$name" "/out/$name"; rm -f "/tmp/$name"; }
+
+# gitpin() checks out one exact commit, so a moved branch head cannot drift the
+# build the way a --depth 1 clone of a branch can.
+gitpin() { repo="$1"; commit="$2"; dest="$3"; \
+  git init -q "$dest"; \
+  git -C "$dest" remote add origin "$repo"; \
+  git -C "$dest" fetch -q --depth 1 origin "$commit"; \
+  git -C "$dest" checkout -q FETCH_HEAD; \
+  rm -rf "$dest/.git"; }
+
+case "${TARGETARCH:-amd64}" in
+amd64) INTERACTSH_SUM="$INTERACTSH_SHA256_AMD64"; GOWITNESS_SUM="$GOWITNESS_SHA256_AMD64"; \
+       KUBECTL_SUM="$KUBECTL_SHA256_AMD64" ;;
+arm64) INTERACTSH_SUM="$INTERACTSH_SHA256_ARM64"; GOWITNESS_SUM="$GOWITNESS_SHA256_ARM64"; \
+       KUBECTL_SUM="$KUBECTL_SHA256_ARM64" ;;
+*) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;;
+esac
+
+set -eux; \
+    fetch "$gh/projectdiscovery/interactsh/releases/download/$INTERACTSH_VERSION" \
+      "interactsh-client_${INTERACTSH_VERSION#v}_linux_${PD_ARCH}.zip" "$INTERACTSH_SUM" interactsh-client; \
+    fetchbin "$gh/sensepost/gowitness/releases/download/$GOWITNESS_VERSION/gowitness-${GOWITNESS_VERSION}-linux-${PD_ARCH}" \
+      "$GOWITNESS_SUM" gowitness; \
+    fetchbin "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/${PD_ARCH}/kubectl" "$KUBECTL_SUM" kubectl; \
+    curl -fsSL "$gh/skylot/jadx/releases/download/$JADX_VERSION/jadx-${JADX_VERSION#v}.zip" -o /tmp/jadx.zip; \
+    got="$(sha256sum /tmp/jadx.zip | cut -d' ' -f1)"; \
+    if [ "$JADX_SHA256" != "$got" ]; then echo "checksum mismatch jadx: want $JADX_SHA256 got $got" >&2; exit 1; fi; \
+    rm -rf /opt/jadx; mkdir -p /opt/jadx; \
+    unzip -q /tmp/jadx.zip -d /opt/jadx; rm -f /tmp/jadx.zip; \
+    [ -f /opt/jadx/bin/jadx ] || { echo "jadx layout changed" >&2; exit 1; }; \
+    printf '#!/bin/sh\nexec /opt/jadx/bin/jadx "$@"\n' > /out/jadx; chmod 0755 /out/jadx; \
+    mkdir -p /opt/ysoserial; \
+    curl -fsSL "$gh/frohoff/ysoserial/releases/download/$YSOSERIAL_VERSION/ysoserial-all.jar" -o /opt/ysoserial/ysoserial-all.jar; \
+    got="$(sha256sum /opt/ysoserial/ysoserial-all.jar | cut -d' ' -f1)"; \
+    if [ "$YSOSERIAL_SHA256" != "$got" ]; then echo "checksum mismatch ysoserial: want $YSOSERIAL_SHA256 got $got" >&2; exit 1; fi; \
+    printf '#!/bin/sh\nexec java -jar /opt/ysoserial/ysoserial-all.jar "$@"\n' > /out/ysoserial; chmod 0755 /out/ysoserial; \
+    mkdir -p /opt/wordlists; \
+    curl -fsSL "https://github.com/brannondorsey/naive-hashcat/releases/download/data/rockyou.txt" -o /opt/wordlists/rockyou.txt; \
+    got="$(sha256sum /opt/wordlists/rockyou.txt | cut -d' ' -f1)"; \
+    if [ "$ROCKYOU_SHA256" != "$got" ]; then echo "checksum mismatch rockyou: want $ROCKYOU_SHA256 got $got" >&2; exit 1; fi; \
+    chmod -R a+rX /opt/jadx /opt/ysoserial /opt/wordlists
+
+# kerbrute publishes amd64 only; empty dir keeps the downstream COPY happy.
+if [ "${TARGETARCH:-amd64}" = amd64 ]; then
+  fetchbin "$gh/ropnop/kerbrute/releases/download/$KERBRUTE_VERSION/kerbrute_linux_amd64" \
+    "$KERBRUTE_SHA256_AMD64" kerbrute
+else
+  mkdir -p /opt/kerbrute
+fi
+
+# Python tooling: one shared venv under /opt, wrappers in /out. pipx for the
+# three that ship console entry points (NetExec, frida-tools, objection).
+set -eux; \
+    python3 -m venv /opt/pytools; \
+    /opt/pytools/bin/pip install --no-cache-dir -q \
+      requests pycryptodomex ldap3 pyyaml dnspython pysocks impacket; \
+    gitpin https://github.com/tarunkant/Gopherus "$GOPHERUS_COMMIT" /opt/gopherus; \
+    gitpin https://github.com/swisskyrepo/SSRFmap "$SSRFMAP_COMMIT" /opt/ssrfmap; \
+    gitpin https://github.com/cddmp/enum4linux-ng "$ENUM4LINUX_NG_COMMIT" /opt/enum4linux-ng; \
+    gitpin https://github.com/ticarpi/jwt_tool "$JWT_TOOL_COMMIT" /opt/jwt_tool; \
+    gitpin https://github.com/Pennyw0rth/NetExec "$NEXEC_COMMIT" /opt/netexec; \
+    printf '#!/bin/sh\nexec /opt/pytools/bin/python /opt/gopherus/gopherus.py "$@"\n' > /out/gopherus; \
+    printf '#!/bin/sh\nexec /opt/pytools/bin/python /opt/ssrfmap/ssrfmap.py "$@"\n' > /out/ssrfmap; \
+    printf '#!/bin/sh\nexec /opt/pytools/bin/python /opt/enum4linux-ng/enum4linux-ng.py "$@"\n' > /out/enum4linux-ng; \
+    printf '#!/bin/sh\nexec /opt/pytools/bin/python /opt/jwt_tool/jwt_tool.py "$@"\n' > /out/jwt_tool; \
+    chmod 0755 /out/gopherus /out/ssrfmap /out/enum4linux-ng /out/jwt_tool; \
+    # gitpin strips .git, so poetry-dynamic-versioning cannot read a tag; the
+    # bypass var is the documented way to supply the version at build time.
+    PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/out POETRY_DYNAMIC_VERSIONING_BYPASS=0.0.0 \
+      pipx install --pip-args='--no-cache-dir' /opt/netexec; \
+    PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/out pipx install --pip-args='--no-cache-dir' frida-tools objection; \
+    chmod -R a+rX /opt/pytools /opt/pipx /opt/gopherus /opt/ssrfmap /opt/enum4linux-ng /opt/jwt_tool /opt/netexec; \
+    for b in interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection; do \
+      [ -x "/out/$b" ] || { echo "$b not staged" >&2; exit 1; }; done
 
 # -------------------------------------------------------- nuclei templates ---
 # nuclei ships no templates in the binary: on first run it clones
