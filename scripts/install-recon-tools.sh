@@ -52,7 +52,11 @@ SSTIMAP_COMMIT="${SSTIMAP_COMMIT:-1c27fdb4a4cc7d55b66fc0e16937ee7de7047490}"
 COMMIX_COMMIT="${COMMIX_COMMIT:-cb1d4fa17dfd215d234f2256b1266c5f926849dc}"
 SMUGGLER_COMMIT="${SMUGGLER_COMMIT:-2be871e6151ce85167a277fab21c74c851d8b20b}"
 CLOUD_ENUM_COMMIT="${CLOUD_ENUM_COMMIT:-21af4f9b0899bebb8f0b6dd4c0839eec33d2bb19}"
-CERTIPY_VERSION="${CERTIPY_VERSION:-5.1.0}"
+# certipy 5.x requires Python >=3.12; the tools stage is bookworm, whose python3
+# is 3.11.2, and both the venv and pipx build against it. 4.8.2 is the last
+# 3.11-compatible release and carries the full ESC1-ESC8 set. Bump only together
+# with a python3.12 in the tools stage.
+CERTIPY_VERSION="${CERTIPY_VERSION:-4.8.2}"
 BLOODHOUND_VERSION="${BLOODHOUND_VERSION:-1.9.0}"
 # C2 + takeover + local privesc enumerators. Sliver is the C2: it generates its
 # own implants, so no msfvenom round-trip is needed for a staged payload.
