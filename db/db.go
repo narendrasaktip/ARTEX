@@ -439,57 +439,68 @@ ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
 // uses. scopesentry additionally declares `mcps: ScopeSentry`, which only takes
 // effect once that MCP is enabled/configured.
 var builtinSkillVisibility = map[string][]string{
-	"api-recon":        {"pentest", "worker"},
-	"graphql":          {"pentest", "worker"},
-	"jwt-oauth":        {"pentest", "worker"},
-	"ssrf":             {"pentest", "worker"},
-	"deserialization":  {"pentest", "worker"},
-	"cloud-k8s":        {"pentest", "worker"},
-	"cloud-m365":       {"pentest", "worker"},
-	"active-directory": {"pentest", "worker"},
-	"mobile":           {"pentest", "worker"},
-	"api-security":     {"pentest", "worker"},
-	"bbot-recon":       {"pentest", "worker"},
+	// recon: the worker and the solo agent run it, the planner plans it, the
+	// scope_hygiene agent prunes the asset graph it produces, the exploit agent
+	// re-recons a target before it hits it, mainagent names it in hints.
+	"api-recon":  {"pentest", "worker", "planner", "mainagent", "exploit", "scope_hygiene"},
+	"bbot-recon": {"pentest", "worker", "planner", "mainagent", "exploit", "scope_hygiene"},
+	// per-class web exploitation: worker runs the probes, pentest agent plans
+	// them, exploit agent drives the ones that need a session, retester
+	// re-verifies with the same technique, triage judges the claim, reporter
+	// writes the remediation, planner plans the class, mainagent names it.
+	"graphql":            {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
+	"jwt-oauth":          {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
+	"ssrf":               {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
+	"deserialization":    {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
+	"cloud-k8s":          {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
+	"cloud-m365":         {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
+	"active-directory":   {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
+	"mobile":             {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
+	"api-security":       {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
+	"sqli":               {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
+	"xss":                {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
+	"ssti":               {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
+	"command-injection":  {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
+	"lfi-traversal":      {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
+	"idor-bola":          {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
+	"file-upload":        {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
+	"business-logic":     {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
+	"http-smuggling":     {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
+	"subdomain-takeover": {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
 	// source / binary analysis: the worker is the one that runs the tools, the
-	// pentest agent needs them for the same reason.
-	// triage judges whether a claim is real and reporter writes the remediation,
-	// so both have to read source and compare a patch against the claim.
-	"codeaudit":               {"pentest", "worker", "triage", "reporter"},
-	"third-party-code-review": {"pentest", "worker"},
-	"patch-diff":              {"pentest", "worker", "triage", "reporter"},
-	"rea":                     {"pentest", "worker"},
-	"ghidra":                  {"pentest", "worker"},
-	"edr-bypass-re":           {"pentest", "worker"},
-	// browser driving: the worker drives the same shared browser MCP, so it needs
-	// the CLI skill too (headless driving when the MCP tab is the wrong tool).
-	"playwright-cli": {"pentest", "worker"},
+	// pentest agent needs them for the same reason, the exploit agent reads the
+	// sink before it writes a payload, retester re-reads it, triage judges
+	// whether the claim is real, reporter writes the remediation, planner plans
+	// the audit.
+	"codeaudit":               {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner"},
+	"third-party-code-review": {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner"},
+	"patch-diff":              {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner"},
+	// reverse engineering: the exploit agent reverses the target binary, the
+	// retester re-checks the offset, the worker runs the tooling.
+	"rea":           {"pentest", "worker", "exploit", "retester"},
+	"ghidra":        {"pentest", "worker", "exploit", "retester"},
+	"edr-bypass-re": {"pentest", "worker", "exploit", "retester"},
+	// browser driving: the worker drives the same shared browser MCP, the
+	// exploit agent drives it for authenticated flows, so both need the CLI
+	// skill too (headless driving when the MCP tab is the wrong tool).
+	"playwright-cli": {"pentest", "worker", "exploit"},
 	// scope bookkeeping: the scope_hygiene agent owns the asset graph, so it is the
 	// one agent that must be able to read the scope tooling.
 	"scopesentry": {"pentest", "scope_hygiene"},
-	// retester re-verifies an existing finding, so it needs the same exploit
-	// lookup the exploit agent has.
-	"exploit-db": {"pentest", "worker", "exploit", "retester"},
-	"metasploit": {"pentest", "worker", "exploit", "retester"},
-	// per-class web exploitation: worker runs the probes, pentest agent
-	// plans them, exploit agent drives the ones that need a session,
-	// retester re-verifies the finding with the same technique.
-	"sqli":               {"pentest", "worker", "exploit", "retester"},
-	"xss":                {"pentest", "worker", "exploit", "retester"},
-	"ssti":               {"pentest", "worker", "exploit", "retester"},
-	"command-injection":  {"pentest", "worker", "exploit", "retester"},
-	"lfi-traversal":      {"pentest", "worker", "exploit", "retester"},
-	"idor-bola":          {"pentest", "worker", "exploit", "retester"},
-	"file-upload":        {"pentest", "worker", "exploit", "retester"},
-	"business-logic":     {"pentest", "worker", "exploit", "retester"},
-	"http-smuggling":     {"pentest", "worker", "exploit", "retester"},
-	"subdomain-takeover": {"pentest", "worker", "exploit", "retester"},
+	// exploit lookup: the exploit agent picks the module, the retester re-runs
+	// it, triage checks the claim names a real one.
+	"exploit-db": {"pentest", "worker", "exploit", "retester", "triage"},
+	"metasploit": {"pentest", "worker", "exploit", "retester", "triage"},
 	// weaponization + post-exploitation: exploit agent owns the session,
-	// worker generates and stages, retester re-proves the escalation.
-	"payload-c2":    {"pentest", "worker", "exploit", "retester"},
-	"local-privesc": {"pentest", "worker", "exploit", "retester"},
+	// worker generates and stages, retester re-proves the escalation, triage
+	// judges it, reporter writes it up, planner plans it.
+	"payload-c2":    {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner"},
+	"local-privesc": {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner"},
 	// credential access: exploit agent owns the session and dumps, worker
 	// stages and parses, retester re-proves a captured credential.
-	"credential-dumping": {"pentest", "worker", "exploit", "retester"},
+	"credential-dumping": {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner"},
+	// goals (one-shot decomposer, no tools) and auto (never receives the skill
+	// meta-tool, it dispatches through spawn_task) stay at zero on purpose.
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default
@@ -514,6 +525,13 @@ ON CONFLICT (agent_id, skill_name) DO NOTHING`, key, skillName); err != nil {
 	}
 	return nil
 }
+
+// SeedBuiltinSkillVisibility re-runs the shipped skill→agent seed. The db seed
+// runs before the server creates its seeder agents (reporter, triage,
+// scope_hygiene, exploit, retester), so on a first boot those agents do not exist
+// yet and the INSERT ... SELECT matches no row. The server calls this again once
+// they are created; insert-if-absent, so it is safe on every start.
+func (d *DB) SeedBuiltinSkillVisibility() error { return d.seedBuiltinSkillVisibility() }
 
 // builtinMCPVisibility maps a shipped MCP server name → the agent keys that may
 // see it. Same policy as the skill map: every shipped server is reachable by the

@@ -120,6 +120,26 @@ func TestShippedSkillsAreVisibleToAnAgent(t *testing.T) {
 	}
 }
 
+// A key in the visibility map that is not a real agent key binds nothing: the
+// seed's INSERT ... SELECT matches no row and the skill silently reaches nobody.
+// The list is the built-in agents plus the seeder-created ones; a new agent has
+// to be added here, which is the point.
+func TestSkillVisibilityAgentKeysExist(t *testing.T) {
+	known := map[string]bool{
+		"goals": true, "planner": true, "mainagent": true, "worker": true,
+		"auto": true, "pentest": true,
+		"reporter": true, "triage": true, "scope_hygiene": true,
+		"exploit": true, "retester": true,
+	}
+	for skill, keys := range db.BuiltinSkillVisibility() {
+		for _, k := range keys {
+			if !known[k] {
+				t.Errorf("skill %s is bound to unknown agent key %q", skill, k)
+			}
+		}
+	}
+}
+
 // A skill that names a server in `mcps:` is dead weight unless that server exists:
 // server/assembly.go gates on the name, so a typo or a missing seed row means the
 // skill loads and unlocks nothing. Every declared name must be a server the schema

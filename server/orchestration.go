@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1315,13 +1316,21 @@ func (s *Server) seedScopeHygieneAgent() {
 // exploitAgentSkills is the exploit agent's default skill set: the per-class
 // exploitation skills plus weaponization and privesc, so a fingerprint it picks
 // up has a technique to run instead of a bare msf module guess.
-var exploitAgentSkills = []string{
-	"exploit-db", "metasploit", "payload-c2", "local-privesc",
-	"credential-dumping",
-	"sqli", "xss", "ssti", "command-injection", "lfi-traversal",
-	"idor-bola", "file-upload", "business-logic", "http-smuggling",
-	"subdomain-takeover",
-}
+//
+// Derived from the shipped visibility map rather than duplicated: seedExploitAgent
+// calls SetAgentSkillVisibility, which disables every row for the agent before
+// re-enabling the listed ones, so a hand-kept copy here would silently wipe
+// whatever the map granted. One list, one source.
+var exploitAgentSkills = func() []string {
+	var out []string
+	for name, keys := range db.BuiltinSkillVisibility() {
+		if slices.Contains(keys, "exploit") {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}()
 
 // seedExploitAgent presets an "exploit" custom agent (builtin=false,
 // editable/deletable): takes a confirmed fingerprint and turns it into proof —

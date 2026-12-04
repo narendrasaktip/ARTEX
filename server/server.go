@@ -317,6 +317,12 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		if err := s.seedFindingRetester(); err != nil {
 			log.Printf("[retester] seed: %v", err)
 		}
+		// The db seed runs before the seeder agents above exist, so on a first boot
+		// their map-granted skills matched no row. Re-run it now that they are
+		// created; insert-if-absent, so a user toggle-off still wins.
+		if err := s.m.pg.SeedBuiltinSkillVisibility(); err != nil {
+			log.Printf("[skills] reseed visibility: %v", err)
+		}
 		go s.evidenceStore().RunGC(s.ctx)
 		s.seedPythonInterpreter()     // custom script tool: detect the python interpreter at boot and store it (only when empty)
 		go newScheduler(s).Run(s.ctx) // P3 trigger scheduling (scheduled/finding/goal events), custom agents only
