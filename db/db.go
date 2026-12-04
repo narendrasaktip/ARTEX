@@ -325,6 +325,18 @@ ON CONFLICT (agent_id, var_name) DO UPDATE
 		}
 		_ = d.SetSetting("interactive_shell_default_v1", "true")
 	}
+	// Default-on web_search for every agent whose job needs outside knowledge
+	// (CVE/EDB lookups, vendor docs, changelogs, patch diffs, OSINT) — ONCE,
+	// respects a later user toggle-off. Still gated at runtime by the global
+	// web-search master switch + backend key (server.webSearchFor), so this is
+	// safe on a box with no backend configured. goals (one-shot decomposer)
+	// stays off: it only splits an engagement into intents.
+	if v, _, _ := d.GetSetting("web_search_default_v1"); v != "true" {
+		if _, err := d.Exec(`UPDATE agents SET web_search=true WHERE key IN ('planner','worker','mainagent','auto','pentest','reporter','triage','scope_hygiene','exploit','retester')`); err != nil {
+			return fmt.Errorf("seed web_search defaults: %w", err)
+		}
+		_ = d.SetSetting("web_search_default_v1", "true")
+	}
 	// Seed the built-in browser (Playwright) MCP once — DISABLED by default (the
 	// user enables it when needed), no proxy by default. The traffic-capture
 	// toggle injects/strips
@@ -435,8 +447,9 @@ var builtinSkillVisibility = map[string][]string{
 	"rea":                     {"pentest", "worker"},
 	"ghidra":                  {"pentest", "worker"},
 	"edr-bypass-re":           {"pentest", "worker"},
-	// browser driving: pentest only — the worker already has the shared browser MCP.
-	"playwright-cli": {"pentest"},
+	// browser driving: the worker drives the same shared browser MCP, so it needs
+	// the CLI skill too (headless driving when the MCP tab is the wrong tool).
+	"playwright-cli": {"pentest", "worker"},
 	// scope bookkeeping: the scope_hygiene agent owns the asset graph, so it is the
 	// one agent that must be able to read the scope tooling.
 	"scopesentry": {"pentest", "scope_hygiene"},

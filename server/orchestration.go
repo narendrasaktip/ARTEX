@@ -657,6 +657,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.seedCompanyScopeRebind()
 	s.seedWorkerReadToolsUnbind()  // list_facts/list_companies/list_worker_traces unbound from worker's defaults (one-time)
 	s.seedWorkerReadbackRebind()   // repairs an old migration's wrong removal: re-binds search_all_worker_traces/get_worker_trace/node_detail back onto worker (one-time)
+	s.seedWorkerGraphToolsRebind() // binds expand_digest/upsert_hypothesis/record_capability/list_untested_assets onto worker (one-time)
 	s.seedTaskCredentialBindings() // save/list_task_credential onto worker + pentest (one-time, #3)
 	s.healListTaskCredentialsSchema()
 	s.seedAutoReportFindingBinding()
@@ -669,10 +670,12 @@ func (s *Server) seedOrchestrationTools() {
 	s.reseedPlannerPrompt()           // planner prompt: rewrites the "zero intents" justification rules + adds quantitative acceptance checks (one-time)
 	s.reseedWorkerPrompt()            // worker prompt: adds the evidence bar for negative conclusions (one-time)
 	s.reseedWorkerPromptToolGotchas() // worker prompt: tool gotchas (dalfox flags, WebFetch vs .js, grep exit 1, DSL, spill, pip) + no-sleep lease rule (one-time)
+	s.reseedWorkerPromptWebSearch()   // worker prompt: web_search usage rules (one-time)
 	s.seedReporterAgent()             // seeds the "report writer" agent + tool bindings + finding trigger (one-time)
 	s.seedTriageAgent()               // seeds the "finding triage" agent: real/duplicate/noise verdict + severity (one-time)
 	s.seedScopeHygieneAgent()         // seeds the "scope hygiene" agent: prunes out-of-scope assets on insert (one-time)
 	s.seedExploitAgent()              // seeds the "exploitation" agent: fingerprint → public exploit / msf module → proof (one-time)
+	s.seedAgentWebSearchRebind()      // web_search on for the seeder agents on existing DBs (their seeds return early there) (one-time)
 	s.upgradeReporterTriggerMessage() // backfill migration for old DBs: makes the reporter send evidence_version back (one-time)
 	s.upgradeExploitTriggerFilter()   // backfill migration for old DBs: narrows the exploit trigger to fingerprint-shaped facts (one-time)
 	s.seedFindingTrafficTools()       // adds optional evidence params and read-only evidence tools, preserving user config
@@ -1046,6 +1049,32 @@ func (s *Server) reseedWorkerPromptToolGotchas() {
 	log.Printf("[prompts] worker prompt: appended new default version (tool gotchas + no-sleep lease rule, one-time)")
 }
 
+// reseedWorkerPromptWebSearch appends the web_search usage block to the worker
+// prompt on existing DBs (one-time). Fresh DBs get it from the default directly.
+func (s *Server) reseedWorkerPromptWebSearch() {
+	const flag = "worker_prompt_web_search_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	defer func() { _ = s.m.pg.SetSetting(flag, "true") }() // attempt only once regardless outcome
+	a, err := s.m.pg.GetAgentByKey("worker")
+	if err != nil || a == nil {
+		return
+	}
+	tmpl := agent.BuiltinPromptSeeds()["worker"]
+	if tmpl == "" {
+		return
+	}
+	if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
+		return
+	}
+	if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
+		log.Printf("[prompts] failed to refresh worker prompt web_search default: %v", err)
+		return
+	}
+	log.Printf("[prompts] worker prompt: appended new default version (web_search usage, one-time)")
+}
+
 // reporterToolCallMessage must unconditionally require reading get_finding_traffic once before writing the report.
 // That tool is read-only and "does not depend on the capture switch": manually bound evidence is readable whether auto-binding is on or off. If this said
 // "read only when auto-binding is enabled", with the default-off config the reporter would not pass evidence_version,
@@ -1113,6 +1142,10 @@ func (s *Server) seedReporterAgent() {
 	if err := s.m.pg.SeedPromptIfEmpty(a.ID, agent.ReporterDefaultPrompt); err != nil {
 		log.Printf("[reporter] seed prompt failed: %v", err)
 	}
+	// web_search: remediation needs vendor advisories / patch notes / CVE refs.
+	if err := s.m.pg.SetAgentWebSearch("reporter", true); err != nil {
+		log.Printf("[reporter] failed enable web_search: %v", err)
+	}
 	// Trigger run policy: parallel + none — one report per vulnerability, several findings concurrently each writing its own.
 	// merge must be none: otherwise (default all) a wave of findings merges into one run and parallelism is pointless.
 	// maxParallel=5: at most 5 report sessions at once, avoiding a burst of too many LLM calls.
@@ -1171,6 +1204,10 @@ func (s *Server) seedTriageAgent() {
 	if err := s.m.pg.SeedPromptIfEmpty(a.ID, agent.TriageDefaultPrompt); err != nil {
 		log.Printf("[triage] seed prompt failed: %v", err)
 	}
+	// web_search: a verdict needs the CVE/advisory to judge whether the claim is real.
+	if err := s.m.pg.SetAgentWebSearch("triage", true); err != nil {
+		log.Printf("[triage] failed enable web_search: %v", err)
+	}
 	// parallel + none: one verdict per finding, several findings concurrently.
 	if err := s.m.pg.SetAgentTriggerBehavior("triage", "parallel", "none", 5); err != nil {
 		log.Printf("[triage] failed to set trigger run policy: %v", err)
@@ -1218,6 +1255,11 @@ func (s *Server) seedScopeHygieneAgent() {
 	if err := s.m.pg.SeedPromptIfEmpty(a.ID, agent.ScopeHygieneDefaultPrompt); err != nil {
 		log.Printf("[scope_hygiene] seed prompt failed: %v", err)
 	}
+	// web_search: deciding whether a host belongs to the company needs WHOIS/ASN
+	// and certificate-transparency lookups, not just the asset graph.
+	if err := s.m.pg.SetAgentWebSearch("scope_hygiene", true); err != nil {
+		log.Printf("[scope_hygiene] failed enable web_search: %v", err)
+	}
 	// serial + all: one pass over the graph after a batch of inserts, not one per asset.
 	if err := s.m.pg.SetAgentTriggerBehavior("scope_hygiene", "serial", "all", 1); err != nil {
 		log.Printf("[scope_hygiene] failed to set trigger run policy: %v", err)
@@ -1263,6 +1305,10 @@ func (s *Server) seedExploitAgent() {
 	}
 	if err := s.m.pg.SeedPromptIfEmpty(a.ID, agent.ExploitDefaultPrompt); err != nil {
 		log.Printf("[exploit] seed prompt failed: %v", err)
+	}
+	// web_search: EDB ids, module option docs, and the vendor advisory behind a CVE.
+	if err := s.m.pg.SetAgentWebSearch("exploit", true); err != nil {
+		log.Printf("[exploit] failed enable web_search: %v", err)
 	}
 	// parallel + none: one fingerprint per run, several concurrently.
 	if err := s.m.pg.SetAgentTriggerBehavior("exploit", "parallel", "none", 3); err != nil {
@@ -1481,6 +1527,43 @@ func (s *Server) seedWorkerReadbackRebind() {
 		"search_all_worker_traces", "get_worker_trace", "node_detail",
 	}); err != nil {
 		log.Printf("[worker] failed to re-bind look-back/detail tools: %v", err)
+		return // on error the flag is not set; retried on next startup
+	}
+	_ = s.m.pg.SetSetting(flag, "true")
+}
+
+// seedAgentWebSearchRebind turns web_search on for the seeder-created agents on
+// existing DBs. Their seed functions return early when the agent already exists,
+// so the per-seed SetAgentWebSearch call never runs there, and the db-level
+// default seed ran before those agents existed. Flag-guarded so a later
+// deliberate toggle-off is not overridden.
+func (s *Server) seedAgentWebSearchRebind() {
+	const flag = "agent_web_search_rebind_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	if _, err := s.m.pg.Exec(`UPDATE agents SET web_search=true WHERE key IN ('reporter','triage','scope_hygiene','exploit','retester')`); err != nil {
+		log.Printf("[agents] failed to enable web_search for seeder agents: %v", err)
+		return // on error the flag is not set; retried on next startup
+	}
+	_ = s.m.pg.SetSetting(flag, "true")
+}
+
+// seedWorkerGraphToolsRebind binds the four graph tools the worker prompt now
+// tells it to use (expand_digest / upsert_hypothesis / record_capability /
+// list_untested_assets) onto worker ONCE. They are in WorkerTools(), but
+// ToolResolve drops tools with no binding, so an existing DB would still not
+// hand them to the worker. Fresh DBs get them from the seed; flag-guarded so a
+// later deliberate unbind is not overridden.
+func (s *Server) seedWorkerGraphToolsRebind() {
+	const flag = "worker_graph_tools_rebind_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	if err := s.m.pg.AddAgentToToolBinding("worker", []string{
+		"expand_digest", "upsert_hypothesis", "record_capability", "list_untested_assets",
+	}); err != nil {
+		log.Printf("[worker] failed to bind graph tools: %v", err)
 		return // on error the flag is not set; retried on next startup
 	}
 	_ = s.m.pg.SetSetting(flag, "true")

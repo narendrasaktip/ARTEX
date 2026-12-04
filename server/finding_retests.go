@@ -218,8 +218,8 @@ func (s *Server) seedFindingRetester() error {
 		return nil
 	}
 	var id int64
-	err = tx.QueryRow(`INSERT INTO agents(key,name,description,role,builtin,enabled)
-	VALUES ($1,'Vulnerability Retest','Started manually from finding details; reads the original evidence and saves an independent retest conclusion.','assistant',false,true)
+	err = tx.QueryRow(`INSERT INTO agents(key,name,description,role,builtin,enabled,web_search)
+	VALUES ($1,'Vulnerability Retest','Started manually from finding details; reads the original evidence and saves an independent retest conclusion.','assistant',false,true,true)
 	ON CONFLICT (key) DO NOTHING RETURNING id`, db.FindingRetestAgentKey).Scan(&id)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
@@ -233,6 +233,13 @@ func (s *Server) seedFindingRetester() error {
 		if _, err = tx.Exec(`UPDATE agents SET current_prompt_id=$1 WHERE id=$2`, pid, id); err != nil {
 			return err
 		}
+	}
+	// web_search: a retest needs the advisory/CVE to judge whether the original
+	// claim still holds. Unconditional (not only on fresh insert) because an
+	// existing DB already has the row and the db-level default seed ran before
+	// this agent existed.
+	if _, err = tx.Exec(`UPDATE agents SET web_search=true WHERE key=$1`, db.FindingRetestAgentKey); err != nil {
+		return err
 	}
 	if _, err = tx.Exec(`INSERT INTO settings(key,value) VALUES ($1,'true') ON CONFLICT(key) DO UPDATE SET value='true'`, flag); err != nil {
 		return err

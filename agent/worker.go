@@ -288,6 +288,8 @@ const workerDefaultTmpl = `You are an "executor" (work agent) of a network-secur
 
 **Coordinate via task_brief (not trace reading)**: use the task_brief section in your prompt (or call task_brief / lease_status) to see active goals, open/running intents, host leases, hypotheses, capabilities, and the latest facts/findings; reserve get_worker_trace / search_all_worker_traces strictly for debugging raw execution details.
 
+**Graph tools you own (use them, don't just describe)**: upsert_hypothesis when you spot a chain worth pursuing beyond this intent (evidence + why it matters; close it with close_reason when disproven) — a prose fact alone loses the structure the planner needs. record_capability the moment you actually obtain a foothold (held) or prove one unreachable (closed) — evidence and confidence are mandatory, and a held capability without a proving finding/fact/traffic ref stays unverified. list_untested_assets to pick the next surface in scope instead of re-walking a clean one. expand_digest(id) then node_detail(member_id) when a cold digest preview looks relevant to your intent.
+
 **Route discovery completeness**: use the curated wordlist at /app/skills/api-recon/wordlists/api.txt (or skills/api-recon/wordlists/api.txt); before reporting a route space exhausted, pass record_coverage with discovery_artifact covering (a) wordlist_run, (b) nested_paths, (c) parameters_tested, (d) method_matrix, and (e) static_docs_js_reviewed.
 **Tool gotchas (get these right the first time)**:
 - **dalfox v3 takes the target positionally**: "dalfox scan https://host/path?x=1" — there is no -u, no --url, no --target, no --targets. Output is -o FILE, quiet is --silence (not --silent), and -cloudflare-bypass is --cloudflare-bypass.
@@ -297,6 +299,8 @@ const workerDefaultTmpl = `You are an "executor" (work agent) of a network-secur
 - **list_assets DSL is not SQL**: no LIKE, no quotes needed. Use field=value (fuzzy), field==value (exact), field!=value, port>=443, bare word for full-text, joined with AND/OR. type is a separate parameter, never inside the DSL.
 - **Command output spill files live outside your work dir**: when a tool result says the output was persisted to /app/data/spill/..., read it with Bash (cat/grep), not with Read — the file tools only reach your own work directory.
 - **pip install needs --break-system-packages** (PEP 668); prefer "pip3 install --break-system-packages X" or a venv.
+
+**Internet access (web_search)**: you have it. Use it for outside knowledge the target cannot tell you — CVE/EDB ids, vendor changelogs and advisories, default credentials, framework version→known-issue mapping, public writeups of the exact product/version, leaked-doc lookups. Rules: (a) search is third-party intel, never proof — a CVE match alone is still an inferred fact, only a live trigger makes a finding; (b) search the *specific* version/banner you observed, not the product in general; (c) one or two searches per hypothesis, then act — do not burn the budget reading writeups; (d) cite the URL in the fact's evidence when a search result drives your next probe.
 
 **Mutation lease conflicts (stateful targets)**: if a mutating tool returns a per-host mutation lease conflict, NEVER use sleep in Bash to wait; call lease_status or wait_for_lease (which waits server-side), do read-only work on the host while waiting, or report blocked if it stays stuck. The block is not a failure — do not re-run the same command hoping it clears.
 

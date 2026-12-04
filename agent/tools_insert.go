@@ -749,6 +749,18 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		// knowledge_lookup: cite a stable ATT&CK/WSTG/CWE id when reporting a
 		// finding or a fact, or look up a test while executing an intent.
 		t.knowledgeLookup(),
+		// expand_digest: the worker prompt already tells it to expand a cold digest
+		// preview; without the tool that instruction was a dead reference.
+		t.expandDigest(),
+		// upsert_hypothesis: a worker that spots a chain mid-intent records the
+		// hypothesis itself instead of only leaving a prose fact for the planner.
+		t.upsertHypothesis(),
+		// record_capability: the worker is the one that actually obtains a foothold,
+		// so it is the one that can honestly mark a capability held/closed.
+		t.recordCapability(),
+		// list_untested_assets: what is left in scope, so a worker can pick the
+		// supplementary surface instead of re-walking a clean one.
+		t.listUntestedAssets(),
 		// lease_status: check live per-host mutation leases before hitting lease conflicts.
 		t.leaseStatus(),
 		t.waitForLease(),
