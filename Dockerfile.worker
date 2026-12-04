@@ -135,6 +135,7 @@ RUN chmod 0755 /usr/local/bin/artex-exec-wrap; \
     sstimap commix smuggler cloud_enum subjack linpeas sliver-server sliver-client certipy bloodhound-python \
     bbot chisel ligolo-agent ligolo-proxy; do \
     command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }; done; \
+    test -f /usr/local/bin/winPEASx64.exe; \
     # metasploit is amd64-only; HOME must be writable for its config root.
     if [ "$(dpkg --print-architecture)" = amd64 ]; then \
       HOME=/tmp msfconsole --version >/dev/null; \

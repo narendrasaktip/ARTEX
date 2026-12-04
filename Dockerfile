@@ -156,8 +156,11 @@ RUN set -eux; \
     nuclei -version >/dev/null; httpx -version; subfinder -version; katana -version; \
     ffuf -V >/dev/null; dalfox --version >/dev/null; sqlmap --version >/dev/null; \
     for b in interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap \
-    enum4linux-ng jwt_tool nxc frida objection hashcat xxd binwalk checksec apktool mitmproxy; do \
+    enum4linux-ng jwt_tool nxc frida objection hashcat xxd binwalk checksec apktool mitmproxy \
+    sstimap commix smuggler cloud_enum certipy bloodhound-python subjack linpeas \
+    sliver-server sliver-client chisel ligolo-agent ligolo-proxy; do \
     command -v "$b" >/dev/null || { echo "panel image is missing $b" >&2; exit 1; }; done; \
+    test -f /usr/local/bin/winPEASx64.exe; \
     jadx --version >/dev/null; \
     java -jar /opt/ysoserial/ysoserial-all.jar 2>&1 | grep -q ysoserial; \
     /opt/pytools/bin/python -c 'import impacket, ldap3'; \

@@ -47,6 +47,28 @@ EXPLOITDB_COMMIT="${EXPLOITDB_COMMIT:-d9e2ce10c8060bea532282c8be968bb89f507b0f}"
 # apt.metasploit.com publishes amd64 only; the arm64 path skips the bundle.
 MSF_VERSION="${MSF_VERSION:-6.5.14~20261203055653.git.7.acedcfe~1rapid7-1}"
 MSF_SHA256_AMD64="${MSF_SHA256_AMD64:-e4ce9d20367b38ce600f670226b9653a760284b5824a5e7fc3d1e0444ad60199}"
+# Exploitation-phase tooling: one tool per injection class the skills name.
+SSTIMAP_COMMIT="${SSTIMAP_COMMIT:-1c27fdb4a4cc7d55b66fc0e16937ee7de7047490}"
+COMMIX_COMMIT="${COMMIX_COMMIT:-cb1d4fa17dfd215d234f2256b1266c5f926849dc}"
+SMUGGLER_COMMIT="${SMUGGLER_COMMIT:-2be871e6151ce85167a277fab21c74c851d8b20b}"
+CLOUD_ENUM_COMMIT="${CLOUD_ENUM_COMMIT:-21af4f9b0899bebb8f0b6dd4c0839eec33d2bb19}"
+CERTIPY_VERSION="${CERTIPY_VERSION:-5.1.0}"
+BLOODHOUND_VERSION="${BLOODHOUND_VERSION:-1.9.0}"
+# C2 + takeover + local privesc enumerators. Sliver is the C2: it generates its
+# own implants, so no msfvenom round-trip is needed for a staged payload.
+SLIVER_VERSION="${SLIVER_VERSION:-v1.7.9}"
+SLIVER_SERVER_SHA256_AMD64="${SLIVER_SERVER_SHA256_AMD64:-6c54ea94961f15de22bb765911b850d054e66f69069e4b799ab7cc3134e8ef36}"
+SLIVER_SERVER_SHA256_ARM64="${SLIVER_SERVER_SHA256_ARM64:-b2e67738c7bf0dd4d03614755b05264fb07a000c0c49d1fd16bf4384942e5c24}"
+SLIVER_CLIENT_SHA256_AMD64="${SLIVER_CLIENT_SHA256_AMD64:-9f66bd5d55ec190905688184b029032a0e8c454ff83b76c91884f65384207672}"
+SLIVER_CLIENT_SHA256_ARM64="${SLIVER_CLIENT_SHA256_ARM64:-ef4b09e52cfb7bdfd1a93e18f6d73040bd6bd85b3aeada828d442b5cfe91d3ae}"
+SUBJACK_VERSION="${SUBJACK_VERSION:-v3.1.0}"
+SUBJACK_SHA256_AMD64="${SUBJACK_SHA256_AMD64:-632bd003cd97deb77f5ce5bd4a8d9fe5e08668eb5a2016ea6c01c45e7f472a2a}"
+SUBJACK_SHA256_ARM64="${SUBJACK_SHA256_ARM64:-686ae108c5605adac99e71ab3260740eef736a5f48b1a74e3c18907c3b2029e5}"
+# PEASS-ng tags by date, not semver; the tag is the pin.
+PEASS_VERSION="${PEASS_VERSION:-20261202-1c3baba4}"
+LINPEAS_SHA256_AMD64="${LINPEAS_SHA256_AMD64:-535708c51f49cecb488321b905313123ba3b841b4ed410122af2ae22385b9429}"
+LINPEAS_SHA256_ARM64="${LINPEAS_SHA256_ARM64:-ac9caba96e75289459e0a3aa4a63034b50fe1887ef30f8dc816a8d31420d446d}"
+WINPEAS_SHA256="${WINPEAS_SHA256:-8cbae3b0ac3e7a40ea9aa2cc5c8296af025c918788031104aa17f988a7f73e0b}"
 apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl git unzip dpkg zstd \
       python3-venv pipx default-jre-headless \
@@ -172,29 +194,6 @@ JWT_TOOL_COMMIT="${JWT_TOOL_COMMIT:-3bc7407cf2222d6a821dcc19c776e5a1b1cb9a9b}"
 ENUM4LINUX_NG_COMMIT="${ENUM4LINUX_NG_COMMIT:-288826fd9ee89b61d846e59f17b77bae4fb671ee}"
 GOPHERUS_COMMIT="${GOPHERUS_COMMIT:-90a2fd5799342bbd493966ed95ed2489068ea568}"
 SSRFMAP_COMMIT="${SSRFMAP_COMMIT:-290e07d75c52d68e021b6d0b4200c2a41ea20365}"
-# Exploitation-phase tooling: one tool per injection class the skills name.
-SSTIMAP_COMMIT="${SSTIMAP_COMMIT:-1c27fdb4a4cc7d55b66fc0e16937ee7de7047490}"
-COMMIX_COMMIT="${COMMIX_COMMIT:-cb1d4fa17dfd215d234f2256b1266c5f926849dc}"
-SMUGGLER_COMMIT="${SMUGGLER_COMMIT:-2be871e6151ce85167a277fab21c74c851d8b20b}"
-CLOUD_ENUM_COMMIT="${CLOUD_ENUM_COMMIT:-21af4f9b0899bebb8f0b6dd4c0839eec33d2bb19}"
-CERTIPY_VERSION="${CERTIPY_VERSION:-5.1.0}"
-BLOODHOUND_VERSION="${BLOODHOUND_VERSION:-1.9.0}"
-# C2 + takeover + local privesc enumerators. Sliver is the C2: it generates its
-# own implants, so no msfvenom round-trip is needed for a staged payload.
-SLIVER_VERSION="${SLIVER_VERSION:-v1.7.9}"
-SLIVER_SERVER_SHA256_AMD64="${SLIVER_SERVER_SHA256_AMD64:-6c54ea94961f15de22bb765911b850d054e66f69069e4b799ab7cc3134e8ef36}"
-SLIVER_SERVER_SHA256_ARM64="${SLIVER_SERVER_SHA256_ARM64:-b2e67738c7bf0dd4d03614755b05264fb07a000c0c49d1fd16bf4384942e5c24}"
-SLIVER_CLIENT_SHA256_AMD64="${SLIVER_CLIENT_SHA256_AMD64:-9f66bd5d55ec190905688184b029032a0e8c454ff83b76c91884f65384207672}"
-SLIVER_CLIENT_SHA256_ARM64="${SLIVER_CLIENT_SHA256_ARM64:-ef4b09e52cfb7bdfd1a93e18f6d73040bd6bd85b3aeada828d442b5cfe91d3ae}"
-SUBJACK_VERSION="${SUBJACK_VERSION:-v3.1.0}"
-SUBJACK_SHA256_AMD64="${SUBJACK_SHA256_AMD64:-632bd003cd97deb77f5ce5bd4a8d9fe5e08668eb5a2016ea6c01c45e7f472a2a}"
-SUBJACK_SHA256_ARM64="${SUBJACK_SHA256_ARM64:-686ae108c5605adac99e71ab3260740eef736a5f48b1a74e3c18907c3b2029e5}"
-# PEASS-ng tags by date, not semver; the tag is the pin.
-PEASS_VERSION="${PEASS_VERSION:-20261202-1c3baba4}"
-LINPEAS_SHA256_AMD64="${LINPEAS_SHA256_AMD64:-535708c51f49cecb488321b905313123ba3b841b4ed410122af2ae22385b9429}"
-LINPEAS_SHA256_ARM64="${LINPEAS_SHA256_ARM64:-ac9caba96e75289459e0a3aa4a63034b50fe1887ef30f8dc816a8d31420d446d}"
-WINPEAS_SHA256="${WINPEAS_SHA256:-8cbae3b0ac3e7a40ea9aa2cc5c8296af025c918788031104aa17f988a7f73e0b}"
-
 # Bare-binary assets (no archive) need their own helper: fetch() assumes tar.
 fetchbin() { url="$1"; want="$2"; name="$3"; \
   curl -fsSL "$url" -o "/tmp/$name"; \
@@ -333,8 +332,9 @@ set -eux; \
       "certipy-ad==$CERTIPY_VERSION" "bloodhound==$BLOODHOUND_VERSION"; \
     chmod -R a+rX /opt/pytools /opt/pipx /opt/gopherus /opt/ssrfmap /opt/enum4linux-ng /opt/jwt_tool /opt/netexec /opt/sstimap /opt/commix /opt/smuggler /opt/cloud_enum; \
     for b in interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection \
-      sstimap commix smuggler cloud_enum certipy bloodhound-python subjack linpeas sliver-server sliver-client; do \
-    [ -x "/out/$b" ] || { echo "$b not staged" >&2; exit 1; }; done
+    sstimap commix smuggler cloud_enum certipy bloodhound-python subjack linpeas sliver-server sliver-client; do \
+    [ -x "/out/$b" ] || { echo "$b not staged" >&2; exit 1; }; done; \
+    [ -f /out/winPEASx64.exe ] || { echo "winPEASx64.exe not staged" >&2; exit 1; }
 
 # -------------------------------------------------------- nuclei templates ---
 # nuclei ships no templates in the binary: on first run it clones
