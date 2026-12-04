@@ -111,31 +111,34 @@ ensure_docker_engine(){
 }
 
 # ensure_build_space fails before a multi-GB build rather than halfway through
-# it. The tools stage alone pulls ~4 GB (metasploit, nuclei-templates, rockyou,
-# pwsh) and every layer is written twice, once to the build cache and once to
-# the image, so a nearly-full disk dies at an arbitrary COPY with
-# "ResourceExhausted: no space left on device". Reclaim dangling build cache
-# first; that is always safe. Old tagged images are not touched, they may be
-# the running ones.
+# it. Each image carries the full tool tree (~5 GB: metasploit, nuclei-templates,
+# rockyou, pwsh, the venvs) and the build writes every layer twice, once to the
+# cache and once to the image, so a nearly-full disk dies at an arbitrary COPY or
+# while unpacking, with "no space left on device".
+#
+# The old artex*:local images are the bulk of it and the build replaces them, so
+# they are dropped too. That is the one destructive step here: if the build then
+# fails there is no previous image to fall back to. It only runs when free space
+# is already under the threshold, where the alternative is a build that dies
+# halfway anyway. postgres:16-alpine is kept, its container is running.
 ensure_build_space(){
-  local root avail_kb need_kb=8388608
+  local root avail_kb need_kb=26214400
   root="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)" || root=/var/lib/docker
   avail_kb="$(df -Pk "$root" 2>/dev/null | awk 'NR==2{print $4}')" || return 0
   [ -n "$avail_kb" ] || return 0
   if [ "$avail_kb" -lt "$need_kb" ]; then
-    info "only $((avail_kb/1024)) MiB free on $root; reclaiming build cache, dangling layers and stopped containers..."
+    info "only $((avail_kb/1024)) MiB free on $root; reclaiming build cache, old images and stopped containers..."
     # -a, not -f: a failed build leaves its layers as *in-use* cache entries,
-    # which a plain prune keeps. Costs a cold rebuild, only runs when low.
+    # which a plain prune keeps.
     docker builder prune -af >/dev/null 2>&1 || true
-    # dangling only: untagged leftovers from failed builds. Tagged images stay,
-    # they may be the running ones.
-    docker image prune -f >/dev/null 2>&1 || true
     # stopped task containers hold their writable layer until removed.
     docker container prune -f >/dev/null 2>&1 || true
+    # -a drops the previous artex*:local images; the build recreates them.
+    docker image prune -af >/dev/null 2>&1 || true
     avail_kb="$(df -Pk "$root" 2>/dev/null | awk 'NR==2{print $4}')" || return 0
   fi
   if [ -n "$avail_kb" ] && [ "$avail_kb" -lt "$need_kb" ]; then
-    die "not enough disk for the build: $((avail_kb/1024)) MiB free on $root, need $((need_kb/1024)) MiB. Free space with 'docker image prune -a' (drops unused images) or grow the disk, then rerun"
+    die "not enough disk for the build: $((avail_kb/1024)) MiB free on $root, need $((need_kb/1024)) MiB. Grow the disk, or move the docker root to a bigger one, then rerun"
   fi
 }
 
