@@ -674,6 +674,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.seedScopeHygieneAgent()         // seeds the "scope hygiene" agent: prunes out-of-scope assets on insert (one-time)
 	s.seedExploitAgent()              // seeds the "exploitation" agent: fingerprint → public exploit / msf module → proof (one-time)
 	s.upgradeReporterTriggerMessage() // backfill migration for old DBs: makes the reporter send evidence_version back (one-time)
+	s.upgradeExploitTriggerFilter()   // backfill migration for old DBs: narrows the exploit trigger to fingerprint-shaped facts (one-time)
 	s.seedFindingTrafficTools()       // adds optional evidence params and read-only evidence tools, preserving user config
 	s.seedFindingWorkflowTools()
 	s.seedFindingVerificationSchema() // S1: poe_level / evidence_quotes on update_finding_report, added once per DB
@@ -1287,17 +1288,54 @@ func (s *Server) seedExploitAgent() {
 	// record_fact, not report_finding: exploitation runs BEFORE a finding exists.
 	// The agent records its own outcome as a fact, so the message has to tell the
 	// follow-up run to exit — otherwise every outcome re-triggers a run.
+	// ToolInputMatch keeps the trigger off unrelated facts: only a fingerprint-shaped
+	// fact (version/banner/CVE) is worth a run. Without it every record_fact in the
+	// task — the planner's and the worker's included — starts an exploit run.
 	if _, err := s.m.pg.CreateTrigger(&db.AgentTrigger{
-		AgentKey:   "exploit",
-		Enabled:    true,
-		OnToolCall: true,
-		ToolNames:  []string{"record_fact"},
+		AgentKey:       "exploit",
+		Enabled:        true,
+		OnToolCall:     true,
+		ToolNames:      []string{"record_fact"},
+		ToolInputMatch: exploitTriggerInputMatch,
 		ToolCallMessage: "A fact was just recorded. If it is a version banner, CVE id, or service fingerprint with no exploit attempt yet, take it and prove it. " +
 			"If it is an exploit outcome (EDB-ID, module path, session) or an unrelated fact, exit in one sentence.",
 	}); err != nil {
 		log.Printf("[exploit] failed to create trigger: %v", err)
 	}
 	log.Printf("[exploit] seeded the 'exploitation' agent + record_fact trigger")
+}
+
+// exploitTriggerInputMatch is the fingerprint-shaped filter the exploit trigger
+// carries. Kept as a var so the seed and the backfill cannot drift.
+var exploitTriggerInputMatch = []string{"cve-", "version", "banner", "x-powered-by", "server:", "fingerprint"}
+
+// upgradeExploitTriggerFilter backfills tool_input_match on exploit triggers that
+// predate the column. seedExploitAgent is guarded by exploit_agent_seed_v1 and only
+// writes the trigger when creating the agent, so upgraded DBs kept a trigger that
+// fires on every record_fact in the task. One-time, and it only touches a trigger
+// that still watches record_fact with no filter of its own.
+func (s *Server) upgradeExploitTriggerFilter() {
+	const flag = "exploit_trigger_input_match_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	defer func() { _ = s.m.pg.SetSetting(flag, "true") }() // attempt once
+	triggers, err := s.m.pg.ListTriggersFor("exploit")
+	if err != nil {
+		log.Printf("[exploit] failed to read triggers: %v", err)
+		return
+	}
+	for _, t := range triggers {
+		if !t.OnToolCall || len(t.ToolInputMatch) > 0 || len(t.ToolNames) != 1 || t.ToolNames[0] != "record_fact" {
+			continue // user-modified or already filtered — leave it alone.
+		}
+		t.ToolInputMatch = exploitTriggerInputMatch
+		if err := s.m.pg.UpdateTrigger(t); err != nil {
+			log.Printf("[exploit] failed to add the input filter: %v", err)
+			return
+		}
+		log.Printf("[exploit] trigger narrowed to fingerprint-shaped facts")
+	}
 }
 
 // seedAutoReportFindingBinding adds "auto" to report_finding's binding ONCE so

@@ -36,6 +36,7 @@ type triggerReq struct {
 	ToolCallMessage    string   `json:"tool_call_message"`
 	TaskCreateMessage  string   `json:"task_create_message"`
 	ToolNames          []string `json:"tool_names"`
+	ToolInputMatch     []string `json:"tool_input_match"`
 }
 
 // validateTrigger enforces the shared trigger rules for create/update:
@@ -77,6 +78,7 @@ func (s *Server) pgCreateTrigger(w http.ResponseWriter, r *http.Request) {
 		IntervalMessage: req.IntervalMessage, FindingMessage: req.FindingMessage,
 		GoalMessage: req.GoalMessage, TaskTimeoutMessage: req.TaskTimeoutMessage,
 		ToolCallMessage: req.ToolCallMessage, TaskCreateMessage: req.TaskCreateMessage, ToolNames: req.ToolNames,
+		ToolInputMatch: req.ToolInputMatch,
 	})
 	if err != nil {
 		writeErr(w, 500, err.Error())
@@ -113,6 +115,7 @@ func (s *Server) pgUpdateTrigger(w http.ResponseWriter, r *http.Request) {
 		IntervalMessage: req.IntervalMessage, FindingMessage: req.FindingMessage,
 		GoalMessage: req.GoalMessage, TaskTimeoutMessage: req.TaskTimeoutMessage,
 		ToolCallMessage: req.ToolCallMessage, TaskCreateMessage: req.TaskCreateMessage, ToolNames: req.ToolNames,
+		ToolInputMatch: req.ToolInputMatch,
 	}); err != nil {
 		writeErr(w, 500, err.Error())
 		return

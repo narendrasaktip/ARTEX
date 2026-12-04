@@ -969,6 +969,7 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
   const [toolCallMsg, setToolCallMsg] = React.useState("");
   const [taskCreateMsg, setTaskCreateMsg] = React.useState("");
   const [toolNames, setToolNames] = React.useState<string[]>([]);
+  const [toolInputMatch, setToolInputMatch] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   // null = create mode; non-null = editing the trigger with that id.
   const [editingId, setEditingId] = React.useState<number | null>(null);
@@ -1010,6 +1011,7 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
     setToolCallMsg("");
     setTaskCreateMsg("");
     setToolNames([]);
+    setToolInputMatch("");
   }
 
   // startEdit fills the form with an existing trigger and enters "edit" mode.
@@ -1029,6 +1031,7 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
     setToolCallMsg(trg.tool_call_message);
     setTaskCreateMsg(trg.task_create_message);
     setToolNames(trg.tool_names ?? []);
+    setToolInputMatch((trg.tool_input_match ?? []).join(", "));
   }
 
   // submit creates or saves changes based on editingId; editing keeps the trigger's enabled state.
@@ -1056,6 +1059,12 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
       tool_call_message: toolCallMsg.trim(),
       task_create_message: taskCreateMsg.trim(),
       tool_names: onToolCall ? toolNames : [],
+      tool_input_match: onToolCall
+        ? toolInputMatch
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [],
     };
     setSaving(true);
     try {
@@ -1093,6 +1102,7 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
         tool_call_message: trg.tool_call_message,
         task_create_message: trg.task_create_message,
         tool_names: trg.tool_names,
+        tool_input_match: trg.tool_input_match,
       });
       reload();
     } catch (e) {
@@ -1371,6 +1381,12 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
                   ))}
                 </div>
               </div>
+              <Input
+                className="text-xs"
+                value={toolInputMatch}
+                placeholder={t("Only fire when the tool input contains one of these (comma-separated, empty = every call)")}
+                onChange={(e) => setToolInputMatch(e.target.value)}
+              />
               <Textarea
                 className="text-xs"
                 rows={2}

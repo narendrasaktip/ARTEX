@@ -799,6 +799,7 @@ export interface AgentTrigger {
   tool_call_message: string;
   task_create_message: string;
   tool_names: string[]; // selected tool keys for on_tool_call (at least one)
+  tool_input_match: string[]; // optional substrings; empty = every call of tool_names fires
   last_fire?: string;
 }
 

@@ -12,26 +12,31 @@ import (
 // trigger to a non-empty set of tool keys (empty is rejected at the API layer for
 // on_tool_call).
 type AgentTrigger struct {
-	ID                 int64      `json:"id"`
-	AgentKey           string     `json:"agent_key"`
-	Enabled            bool       `json:"enabled"`
-	IntervalSec        int        `json:"interval_sec"`
-	OnFinding          bool       `json:"on_finding"`
-	OnGoalMet          bool       `json:"on_goal_met"`
-	OnTaskTimeout      bool       `json:"on_task_timeout"`
-	OnToolCall         bool       `json:"on_tool_call"`
-	OnTaskCreate       bool       `json:"on_task_create"`
-	IntervalMessage    string     `json:"interval_message"` // independent user message per trigger condition
-	FindingMessage     string     `json:"finding_message"`
-	GoalMessage        string     `json:"goal_message"`
-	TaskTimeoutMessage string     `json:"task_timeout_message"`
-	ToolCallMessage    string     `json:"tool_call_message"`
-	TaskCreateMessage  string     `json:"task_create_message"`
-	ToolNames          []string   `json:"tool_names"` // selected tool key list (stored as JSON text in the DB)
-	LastFire           *time.Time `json:"last_fire,omitempty"`
+	ID                 int64    `json:"id"`
+	AgentKey           string   `json:"agent_key"`
+	Enabled            bool     `json:"enabled"`
+	IntervalSec        int      `json:"interval_sec"`
+	OnFinding          bool     `json:"on_finding"`
+	OnGoalMet          bool     `json:"on_goal_met"`
+	OnTaskTimeout      bool     `json:"on_task_timeout"`
+	OnToolCall         bool     `json:"on_tool_call"`
+	OnTaskCreate       bool     `json:"on_task_create"`
+	IntervalMessage    string   `json:"interval_message"` // independent user message per trigger condition
+	FindingMessage     string   `json:"finding_message"`
+	GoalMessage        string   `json:"goal_message"`
+	TaskTimeoutMessage string   `json:"task_timeout_message"`
+	ToolCallMessage    string   `json:"tool_call_message"`
+	TaskCreateMessage  string   `json:"task_create_message"`
+	ToolNames          []string `json:"tool_names"` // selected tool key list (stored as JSON text in the DB)
+	// ToolInputMatch narrows an on_tool_call trigger to calls whose input contains
+	// at least one of these substrings (case-insensitive). Empty = every call of
+	// ToolNames fires. Without it a trigger on a high-frequency tool (record_fact)
+	// starts an LLM run per call and the agent spends the run deciding to exit.
+	ToolInputMatch []string   `json:"tool_input_match"`
+	LastFire       *time.Time `json:"last_fire,omitempty"`
 }
 
-const triggerCols = `id, agent_key, enabled, interval_sec, on_finding, on_goal_met, on_task_timeout, on_tool_call, on_task_create, interval_message, finding_message, goal_message, task_timeout_message, tool_call_message, task_create_message, tool_names, last_fire`
+const triggerCols = `id, agent_key, enabled, interval_sec, on_finding, on_goal_met, on_task_timeout, on_tool_call, on_task_create, interval_message, finding_message, goal_message, task_timeout_message, tool_call_message, task_create_message, tool_names, tool_input_match, last_fire`
 
 // marshalToolNames encodes the tool-key list as JSON text for the tool_names column.
 // A nil/empty list stores "" (not "null"/"[]") so the column default stays clean.
@@ -49,14 +54,18 @@ func marshalToolNames(names []string) string {
 func scanTrigger(sc interface{ Scan(...any) error }) (*AgentTrigger, error) {
 	var t AgentTrigger
 	var lf sql.NullTime
-	var toolNames string
+	var toolNames, toolInputMatch string
 	if err := sc.Scan(&t.ID, &t.AgentKey, &t.Enabled, &t.IntervalSec, &t.OnFinding, &t.OnGoalMet, &t.OnTaskTimeout, &t.OnToolCall, &t.OnTaskCreate,
-		&t.IntervalMessage, &t.FindingMessage, &t.GoalMessage, &t.TaskTimeoutMessage, &t.ToolCallMessage, &t.TaskCreateMessage, &toolNames, &lf); err != nil {
+		&t.IntervalMessage, &t.FindingMessage, &t.GoalMessage, &t.TaskTimeoutMessage, &t.ToolCallMessage, &t.TaskCreateMessage, &toolNames, &toolInputMatch, &lf); err != nil {
 		return nil, err
 	}
 	t.ToolNames = []string{}
 	if toolNames != "" {
 		_ = json.Unmarshal([]byte(toolNames), &t.ToolNames)
+	}
+	t.ToolInputMatch = []string{}
+	if toolInputMatch != "" {
+		_ = json.Unmarshal([]byte(toolInputMatch), &t.ToolInputMatch)
 	}
 	if lf.Valid {
 		t.LastFire = &lf.Time
@@ -67,18 +76,18 @@ func scanTrigger(sc interface{ Scan(...any) error }) (*AgentTrigger, error) {
 // CreateTrigger inserts a trigger for agentKey and returns it.
 func (d *DB) CreateTrigger(t *AgentTrigger) (*AgentTrigger, error) {
 	row := d.QueryRow(`
-INSERT INTO agent_triggers(agent_key, enabled, interval_sec, on_finding, on_goal_met, on_task_timeout, on_tool_call, on_task_create, interval_message, finding_message, goal_message, task_timeout_message, tool_call_message, task_create_message, tool_names)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING `+triggerCols,
+INSERT INTO agent_triggers(agent_key, enabled, interval_sec, on_finding, on_goal_met, on_task_timeout, on_tool_call, on_task_create, interval_message, finding_message, goal_message, task_timeout_message, tool_call_message, task_create_message, tool_names, tool_input_match)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING `+triggerCols,
 		t.AgentKey, t.Enabled, t.IntervalSec, t.OnFinding, t.OnGoalMet, t.OnTaskTimeout, t.OnToolCall, t.OnTaskCreate,
-		t.IntervalMessage, t.FindingMessage, t.GoalMessage, t.TaskTimeoutMessage, t.ToolCallMessage, t.TaskCreateMessage, marshalToolNames(t.ToolNames))
+		t.IntervalMessage, t.FindingMessage, t.GoalMessage, t.TaskTimeoutMessage, t.ToolCallMessage, t.TaskCreateMessage, marshalToolNames(t.ToolNames), marshalToolNames(t.ToolInputMatch))
 	return scanTrigger(row)
 }
 
 // UpdateTrigger updates a trigger's fields (not last_fire).
 func (d *DB) UpdateTrigger(t *AgentTrigger) error {
-	_, err := d.Exec(`UPDATE agent_triggers SET enabled=$2, interval_sec=$3, on_finding=$4, on_goal_met=$5, on_task_timeout=$6, on_tool_call=$7, on_task_create=$8, interval_message=$9, finding_message=$10, goal_message=$11, task_timeout_message=$12, tool_call_message=$13, task_create_message=$14, tool_names=$15 WHERE id=$1`,
+	_, err := d.Exec(`UPDATE agent_triggers SET enabled=$2, interval_sec=$3, on_finding=$4, on_goal_met=$5, on_task_timeout=$6, on_tool_call=$7, on_task_create=$8, interval_message=$9, finding_message=$10, goal_message=$11, task_timeout_message=$12, tool_call_message=$13, task_create_message=$14, tool_names=$15, tool_input_match=$16 WHERE id=$1`,
 		t.ID, t.Enabled, t.IntervalSec, t.OnFinding, t.OnGoalMet, t.OnTaskTimeout, t.OnToolCall, t.OnTaskCreate,
-		t.IntervalMessage, t.FindingMessage, t.GoalMessage, t.TaskTimeoutMessage, t.ToolCallMessage, t.TaskCreateMessage, marshalToolNames(t.ToolNames))
+		t.IntervalMessage, t.FindingMessage, t.GoalMessage, t.TaskTimeoutMessage, t.ToolCallMessage, t.TaskCreateMessage, marshalToolNames(t.ToolNames), marshalToolNames(t.ToolInputMatch))
 	return err
 }
 

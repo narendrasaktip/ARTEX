@@ -324,6 +324,12 @@ func (sc *Scheduler) fireToolCalls(triggers []*db.AgentTrigger) {
 			if !containsFold(tr.ToolNames, e.Tool) {
 				continue
 			}
+			// Input filter: a trigger on a high-frequency tool (record_fact) would
+			// otherwise start an LLM run per call, and most of those runs only read
+			// the fact and exit. Empty filter = every call fires.
+			if !inputMatches(tr.ToolInputMatch, e.ToolInput) {
+				continue
+			}
 			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("Tool trigger · %s · task#%d", e.Tool, e.TaskID), tr.ToolCallMessage+msgCtx, e.TaskID, true, e.TaskDesc, e.TaskGoal)
 		}
 	}
@@ -353,6 +359,21 @@ func toolCallTriggerContext(e db.TaskEvent) string {
 func containsFold(set []string, name string) bool {
 	for _, s := range set {
 		if strings.EqualFold(s, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// inputMatches reports whether input contains any of the substrings
+// (case-insensitive). An empty set matches everything.
+func inputMatches(set []string, input string) bool {
+	if len(set) == 0 {
+		return true
+	}
+	low := strings.ToLower(input)
+	for _, s := range set {
+		if s != "" && strings.Contains(low, strings.ToLower(s)) {
 			return true
 		}
 	}

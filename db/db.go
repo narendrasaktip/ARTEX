@@ -277,7 +277,10 @@ var builtinAgents = []builtinAgent{
 	// Pentest: built-in "solo pentest" agent. Driven from the chat page, it walks the
 	// full pentest chain alone from recon to wrap-up, planning, executing and
 	// verifying by itself. Interactive shell is on by default.
-	{"pentest", "Penetration Testing", "assistant", "Solo pentest agent: single-handedly walks the full chain from recon → attack surface → deep exploitation → verification → wrap-up, with its own planning, execution, and adversarial verification.", nil, true, intp(0)},
+	// runSeconds 3600, not 0: the solo agent is its own planner, so an unbounded
+	// turn is an unbounded LLM loop with no planner to cut it. One hour matches the
+	// seed default every other agent gets; the wrap-up prompt settles the run.
+	{"pentest", "Penetration Testing", "assistant", "Solo pentest agent: single-handedly walks the full chain from recon → attack surface → deep exploitation → verification → wrap-up, with its own planning, execution, and adversarial verification.", nil, true, intp(3600)},
 }
 
 // seedBuiltins inserts the fixed built-in agents and their variable catalog (idempotent).
@@ -421,9 +424,11 @@ var builtinSkillVisibility = map[string][]string{
 	"bbot-recon":       {"pentest", "worker"},
 	// source / binary analysis: the worker is the one that runs the tools, the
 	// pentest agent needs them for the same reason.
-	"codeaudit":               {"pentest", "worker"},
+	// triage judges whether a claim is real and reporter writes the remediation,
+	// so both have to read source and compare a patch against the claim.
+	"codeaudit":               {"pentest", "worker", "triage", "reporter"},
 	"third-party-code-review": {"pentest", "worker"},
-	"patch-diff":              {"pentest", "worker"},
+	"patch-diff":              {"pentest", "worker", "triage", "reporter"},
 	"rea":                     {"pentest", "worker"},
 	"ghidra":                  {"pentest", "worker"},
 	"edr-bypass-re":           {"pentest", "worker"},
