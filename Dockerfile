@@ -149,7 +149,6 @@ COPY --from=tools /opt/ssrfmap /opt/ssrfmap
 COPY --from=tools /opt/enum4linux-ng /opt/enum4linux-ng
 COPY --from=tools /opt/jwt_tool /opt/jwt_tool
 COPY --from=tools /opt/netexec /opt/netexec
-COPY --from=tools /opt/kerbrute /opt/kerbrute
 COPY --from=tools /opt/sstimap /opt/sstimap
 COPY --from=tools /opt/commix /opt/commix
 COPY --from=tools /opt/smuggler /opt/smuggler

@@ -293,12 +293,10 @@ set -eux; \
     fetchbin "$gh/peass-ng/PEASS-ng/releases/download/$PEASS_VERSION/winPEASx64.exe" \
       "$WINPEAS_SHA256" winPEASx64.exe
 
-# kerbrute publishes amd64 only; empty dir keeps the downstream COPY happy.
+# kerbrute publishes amd64 only. Bare binary in /out, so no /opt tree.
 if [ "${TARGETARCH:-amd64}" = amd64 ]; then
   fetchbin "$gh/ropnop/kerbrute/releases/download/$KERBRUTE_VERSION/kerbrute_linux_amd64" \
     "$KERBRUTE_SHA256_AMD64" kerbrute
-else
-  mkdir -p /opt/kerbrute
 fi
 
 # Python tooling: one shared venv under /opt, wrappers in /out. pipx for the
