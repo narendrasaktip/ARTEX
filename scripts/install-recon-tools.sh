@@ -152,6 +152,14 @@ JADX_SHA256="${JADX_SHA256:-1755e4242ade71a077438723689f404079592ec7764a3a0572f9
 KUBECTL_VERSION="${KUBECTL_VERSION:-v1.37.3}"
 KUBECTL_SHA256_AMD64="${KUBECTL_SHA256_AMD64:-9a1b55af2795b25dd288dbef62387db9b5530087ab918d28c6ad067f2e3cb07c}"
 KUBECTL_SHA256_ARM64="${KUBECTL_SHA256_ARM64:-da160b41491cc5c5e575d78bb665810fb900f70fad666d834094b24ec56d304f}"
+CHISEL_VERSION="${CHISEL_VERSION:-v1.12.0}"
+CHISEL_SHA256_AMD64="${CHISEL_SHA256_AMD64:-f3f180f1d93aa72cce4e6386f98cc06569a0146fbd65eb4423cf83e6434bcfe6}"
+CHISEL_SHA256_ARM64="${CHISEL_SHA256_ARM64:-2ec6152cd2c74fe0146d4d79e4e7aa174521368c56e433d55e023a92ea404ec3}"
+LIGOLO_VERSION="${LIGOLO_VERSION:-v0.9.2}"
+LIGOLO_AGENT_SHA256_AMD64="${LIGOLO_AGENT_SHA256_AMD64:-714534917a4a58812669619667cc57dfad03d34d0de5b0d7c468d76819f84111}"
+LIGOLO_AGENT_SHA256_ARM64="${LIGOLO_AGENT_SHA256_ARM64:-94c5d3b1eca9f352a770599c0e4487299d832e6de2dad891dbd2041d56a0fd7d}"
+LIGOLO_PROXY_SHA256_AMD64="${LIGOLO_PROXY_SHA256_AMD64:-6c683c403502d366276595197749e620c975908dae7314c21079ec8ebee4e5d0}"
+LIGOLO_PROXY_SHA256_ARM64="${LIGOLO_PROXY_SHA256_ARM64:-6430178776bb9efc451a62f6c468fa482c2aded84d10f64f637bfabd0fd8e7ac}"
 YSOSERIAL_VERSION="${YSOSERIAL_VERSION:-v0.0.6}"
 YSOSERIAL_SHA256="${YSOSERIAL_SHA256:-2c9bddd6a1a4ec66c1078ea97dacb61eb66d1c41aec7b6d21e3c72214ce170f1}"
 ROCKYOU_SHA256="${ROCKYOU_SHA256:-6dfa76aa0e02303994fd1062d0ac983f0b69ece5474d85a5bba36362e19c1076}"
@@ -180,9 +188,11 @@ gitpin() { repo="$1"; commit="$2"; dest="$3"; \
 
 case "${TARGETARCH:-amd64}" in
 amd64) INTERACTSH_SUM="$INTERACTSH_SHA256_AMD64"; GOWITNESS_SUM="$GOWITNESS_SHA256_AMD64"; \
-       KUBECTL_SUM="$KUBECTL_SHA256_AMD64" ;;
+       KUBECTL_SUM="$KUBECTL_SHA256_AMD64"; CHISEL_SUM="$CHISEL_SHA256_AMD64"; \
+       LIGOLO_AGENT_SUM="$LIGOLO_AGENT_SHA256_AMD64"; LIGOLO_PROXY_SUM="$LIGOLO_PROXY_SHA256_AMD64" ;;
 arm64) INTERACTSH_SUM="$INTERACTSH_SHA256_ARM64"; GOWITNESS_SUM="$GOWITNESS_SHA256_ARM64"; \
-       KUBECTL_SUM="$KUBECTL_SHA256_ARM64" ;;
+       KUBECTL_SUM="$KUBECTL_SHA256_ARM64"; CHISEL_SUM="$CHISEL_SHA256_ARM64"; \
+       LIGOLO_AGENT_SUM="$LIGOLO_AGENT_SHA256_ARM64"; LIGOLO_PROXY_SUM="$LIGOLO_PROXY_SHA256_ARM64" ;;
 *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;;
 esac
 
@@ -209,6 +219,30 @@ set -eux; \
     got="$(sha256sum /opt/wordlists/rockyou.txt | cut -d' ' -f1)"; \
     if [ "$ROCKYOU_SHA256" != "$got" ]; then echo "checksum mismatch rockyou: want $ROCKYOU_SHA256 got $got" >&2; exit 1; fi; \
     chmod -R a+rX /opt/jadx /opt/ysoserial /opt/wordlists
+    
+    # ------------------------------------------------- pivoting / tunneling ---
+    # chisel and ligolo-ng: the only real tunnel transports. socat+proxychains4
+    # cover a single hop; neither survives a second pivot or gives a SOCKS entry
+    # point into a network the worker cannot route to. Both are single static Go
+    # binaries, so they ship as plain /out wrappers like the rest.
+    set -eux; \
+    curl -fsSL "$gh/jpillora/chisel/releases/download/$CHISEL_VERSION/chisel_${CHISEL_VERSION#v}_linux_${PD_ARCH}.gz" -o /tmp/chisel.gz; \
+    got="$(sha256sum /tmp/chisel.gz | cut -d' ' -f1)"; \
+    if [ "$CHISEL_SUM" != "$got" ]; then echo "checksum mismatch chisel: want $CHISEL_SUM got $got" >&2; exit 1; fi; \
+    gunzip -c /tmp/chisel.gz > /out/chisel; chmod 0755 /out/chisel; rm -f /tmp/chisel.gz; \
+    [ -x /out/chisel ] || { echo "chisel not executable" >&2; exit 1; }; \
+    for part in agent proxy; do \
+      asset="ligolo-ng_${part}_${LIGOLO_VERSION#v}_linux_${PD_ARCH}.tar.gz"; \
+      curl -fsSL "$gh/nicocha30/ligolo-ng/releases/download/$LIGOLO_VERSION/$asset" -o "/tmp/$asset"; \
+      if [ "$part" = agent ]; then want="$LIGOLO_AGENT_SUM"; else want="$LIGOLO_PROXY_SUM"; fi; \
+      got="$(sha256sum "/tmp/$asset" | cut -d' ' -f1)"; \
+      if [ "$want" != "$got" ]; then echo "checksum mismatch $asset: want $want got $got" >&2; exit 1; fi; \
+      rm -rf /tmp/lig; mkdir -p /tmp/lig; \
+      tar -xzf "/tmp/$asset" -C /tmp/lig; \
+      install -m 0755 "/tmp/lig/$part" "/out/ligolo-$part"; \
+      rm -rf "/tmp/$asset" /tmp/lig; \
+      [ -x "/out/ligolo-$part" ] || { echo "ligolo-$part missing" >&2; exit 1; }; \
+    done
 
 # kerbrute publishes amd64 only; empty dir keeps the downstream COPY happy.
 if [ "${TARGETARCH:-amd64}" = amd64 ]; then

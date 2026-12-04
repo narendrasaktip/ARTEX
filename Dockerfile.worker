@@ -96,6 +96,24 @@ COPY --from=tools /opt/enum4linux-ng /opt/enum4linux-ng
 COPY --from=tools /opt/jwt_tool /opt/jwt_tool
 COPY --from=tools /opt/netexec /opt/netexec
 COPY --from=tools /opt/kerbrute /opt/kerbrute
+# bbot recursive recon orchestrator: skills/bbot-recon names it, so the sandbox
+# must actually have it. Same pinned hashed lock as the panel image, own venv.
+# Module deps preinstalled (--install-all-deps) because runtime egress is
+# allowlisted and pip would fail. Config dir is $HOME/.config/bbot, and HOME is
+# a writable tmpfs at runtime, so bbot regenerates defaults there on first run.
+# arm64: bbot's retirejs Node and gowitness Chrome are x86-64; the gowitness
+# module fails soft on arm64 rather than being wired to a chrome_path.
+ARG BBOT_VERSION=3.0.2
+COPY requirements-bbot.lock /tmp/requirements-bbot.lock
+RUN set -eux; \
+    python3 -m venv /opt/bbot; \
+    /opt/bbot/bin/pip install --no-cache-dir --require-hashes -r /tmp/requirements-bbot.lock; \
+    /opt/bbot/bin/python -c 'import bbot, sys; assert bbot.__version__ == sys.argv[1], bbot.__version__' "$BBOT_VERSION"; \
+    rm -f /tmp/requirements-bbot.lock; \
+    ln -s /opt/bbot/bin/bbot /usr/local/bin/bbot; \
+    bbot -y --install-all-deps; \
+    bbot --version >/dev/null; \
+    chmod -R a+rX /opt/bbot
 COPY --from=wrap-build /out/artex-exec-wrap /usr/local/bin/artex-exec-wrap
 RUN chmod 0755 /usr/local/bin/artex-exec-wrap; \
     ln -s /opt/sqlmap/sqlmap.py /usr/local/bin/sqlmap; \
@@ -113,7 +131,8 @@ RUN chmod 0755 /usr/local/bin/artex-exec-wrap; \
     wafw00f hydra john socat masscan dirb proxychains4 sshpass gobuster \
     wfuzz sslscan testssl dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun python3 jq node npm playwright searchsploit \
     hashcat xxd binwalk checksec apktool mitmproxy java ruby gcc make pipx unzip \
-    interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection; do \
+    interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection \
+    bbot chisel ligolo-agent ligolo-proxy; do \
     command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }; done; \
     # metasploit is amd64-only; HOME must be writable for its config root.
     if [ "$(dpkg --print-architecture)" = amd64 ]; then \
