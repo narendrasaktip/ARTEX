@@ -105,9 +105,10 @@ set -eux; \
     commit="$(git -C /opt/sqlmap rev-parse HEAD)"; \
     if [ "$commit" != "$SQLMAP_COMMIT" ]; then echo "sqlmap commit mismatch: want $SQLMAP_COMMIT got $commit" >&2; exit 1; fi; \
     rm -rf /opt/sqlmap/.git; \
-    git clone --quiet --depth 1 https://gitlab.com/exploit-database/exploitdb /opt/exploitdb; \
-    commit="$(git -C /opt/exploitdb rev-parse HEAD)"; \
-    if [ "$commit" != "$EXPLOITDB_COMMIT" ]; then echo "exploitdb commit mismatch: want $EXPLOITDB_COMMIT got $commit" >&2; exit 1; fi; \
+    git init -q /opt/exploitdb; \
+    git -C /opt/exploitdb remote add origin https://gitlab.com/exploit-database/exploitdb; \
+    git -C /opt/exploitdb fetch -q --depth 1 origin "$EXPLOITDB_COMMIT"; \
+    git -C /opt/exploitdb checkout -q FETCH_HEAD; \
     rm -rf /opt/exploitdb/.git; \
     ln -s /opt/exploitdb/searchsploit /out/searchsploit; \
     [ -x /opt/exploitdb/searchsploit ] || { echo "searchsploit missing" >&2; exit 1; }
