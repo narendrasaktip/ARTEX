@@ -297,6 +297,7 @@ set -eux; \
 if [ "${TARGETARCH:-amd64}" = amd64 ]; then
   fetchbin "$gh/ropnop/kerbrute/releases/download/$KERBRUTE_VERSION/kerbrute_linux_amd64" \
     "$KERBRUTE_SHA256_AMD64" kerbrute
+  [ -x /out/kerbrute ] || { echo "kerbrute not staged" >&2; exit 1; }
 fi
 
 # Python tooling: one shared venv under /opt, wrappers in /out. pipx for the
@@ -327,13 +328,17 @@ set -eux; \
     # bypass var is the documented way to supply the version at build time.
     PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/out POETRY_DYNAMIC_VERSIONING_BYPASS=0.0.0 \
     pipx install --pip-args='--no-cache-dir' /opt/netexec; \
-    PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/out pipx install --pip-args='--no-cache-dir' frida-tools objection; \
+    # pipx 1.1.0 (bookworm) takes exactly one package per install; a second
+    # argument is rejected as "unrecognized arguments". One call per package.
+    PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/out pipx install --pip-args='--no-cache-dir' frida-tools; \
+    PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/out pipx install --pip-args='--no-cache-dir' objection; \
     # AD tooling the active-directory skill names: certipy for ADCS, bloodhound-python
     # for the collector. Both are pipx console scripts, pinned by version.
-    PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/out pipx install --pip-args='--no-cache-dir' \
-      "certipy-ad==$CERTIPY_VERSION" "bloodhound==$BLOODHOUND_VERSION"; \
+    PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/out pipx install --pip-args='--no-cache-dir' "certipy-ad==$CERTIPY_VERSION"; \
+    PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/out pipx install --pip-args='--no-cache-dir' "bloodhound==$BLOODHOUND_VERSION"; \
     chmod -R a+rX /opt/pytools /opt/pipx /opt/gopherus /opt/ssrfmap /opt/enum4linux-ng /opt/jwt_tool /opt/netexec /opt/sstimap /opt/commix /opt/smuggler /opt/cloud_enum; \
-    for b in interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection \
+    for b in nuclei httpx subfinder katana amass dnsx naabu tlsx cdncheck ffuf dalfox \
+    interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection \
     sstimap commix smuggler cloud_enum certipy bloodhound-python subjack linpeas sliver-server sliver-client; do \
     [ -x "/out/$b" ] || { echo "$b not staged" >&2; exit 1; }; done; \
     [ -f /out/winPEASx64.exe ] || { echo "winPEASx64.exe not staged" >&2; exit 1; }

@@ -195,9 +195,16 @@ update_docker(){
   # The agent's prompt names these tools and the skills wordlists; a silent build
   # regression must stop here, not in a live task.
   docker run --rm --entrypoint sh artex-worker:local -c '
-    for b in curl nmap nuclei httpx subfinder katana ffuf dalfox sqlmap whatweb wapiti fierce wafw00f hydra john socat masscan dirb proxychains4 sshpass gobuster wfuzz sslscan testssl dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun python3 jq node npm playwright; do
+    for b in curl nmap nuclei httpx subfinder katana amass ffuf dalfox sqlmap whatweb wapiti fierce wafw00f hydra john socat masscan dirb proxychains4 sshpass gobuster wfuzz sslscan testssl dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun python3 jq node npm playwright searchsploit; do
       command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }
     done
+    for b in hashcat xxd binwalk checksec apktool mitmproxy java ruby gcc make pipx unzip \
+      interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection \
+      sstimap commix smuggler cloud_enum subjack linpeas sliver-server sliver-client certipy bloodhound-python \
+      bbot chisel ligolo-agent ligolo-proxy; do
+      command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }
+    done
+    test -f /usr/local/bin/winPEASx64.exe
     node -e "require(\"puppeteer\")"
     python3 -c "import aiohttp"
     test -f /app/skills/api-recon/wordlists/api.txt' >/dev/null
