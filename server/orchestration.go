@@ -1114,40 +1114,41 @@ func (s *Server) seedTriageAgent() {
 	log.Printf("[triage] seeded the 'finding triage' agent + finding trigger")
 }
 
-// seedScopeHygieneAgent presets a "scope-hygiene" custom agent (builtin=false,
+// seedScopeHygieneAgent presets a "scope_hygiene" custom agent (builtin=false,
 // editable/deletable): it fires when insert_assets runs and prunes out-of-scope hosts
 // from the asset graph, so workers stop burning turns on third-party infrastructure.
-// One-time (settings flag guard).
+// One-time (settings flag guard). The key is underscored because agents_key_check
+// only allows ^[a-z][a-z0-9_]*$; v2 re-runs after the v1 hyphen attempt failed.
 func (s *Server) seedScopeHygieneAgent() {
-	const flag = "scope_hygiene_agent_seed_v1"
+	const flag = "scope_hygiene_agent_seed_v2"
 	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
 		return
 	}
 	defer func() { _ = s.m.pg.SetSetting(flag, "true") }() // attempt only once regardless of outcome
 
-	if exist, _ := s.m.pg.GetAgentByKey("scope-hygiene"); exist != nil {
+	if exist, _ := s.m.pg.GetAgentByKey("scope_hygiene"); exist != nil {
 		return // key already taken (user created it) — do not overwrite
 	}
-	a, err := s.m.pg.CreateAgent("scope-hygiene", "Scope hygiene",
+	a, err := s.m.pg.CreateAgent("scope_hygiene", "Scope hygiene",
 		"Keeps the asset graph inside the authorized company scope: removes out-of-scope hosts, flags ambiguous ones. Fires on insert_assets.")
 	if err != nil {
-		log.Printf("[scope-hygiene] failed to create agent: %v", err)
+		log.Printf("[scope_hygiene] failed to create agent: %v", err)
 		return
 	}
 	if err := s.m.pg.SeedPromptIfEmpty(a.ID, agent.ScopeHygieneDefaultPrompt); err != nil {
-		log.Printf("[scope-hygiene] seed prompt failed: %v", err)
+		log.Printf("[scope_hygiene] seed prompt failed: %v", err)
 	}
 	// serial + all: one pass over the graph after a batch of inserts, not one per asset.
-	if err := s.m.pg.SetAgentTriggerBehavior("scope-hygiene", "serial", "all", 1); err != nil {
-		log.Printf("[scope-hygiene] failed to set trigger run policy: %v", err)
+	if err := s.m.pg.SetAgentTriggerBehavior("scope_hygiene", "serial", "all", 1); err != nil {
+		log.Printf("[scope_hygiene] failed to set trigger run policy: %v", err)
 	}
-	if err := s.m.pg.AddAgentToToolBinding("scope-hygiene", []string{
+	if err := s.m.pg.AddAgentToToolBinding("scope_hygiene", []string{
 		"list_assets", "list_companies", "delete_assets_by_host",
 	}); err != nil {
-		log.Printf("[scope-hygiene] failed to bind tools: %v", err)
+		log.Printf("[scope_hygiene] failed to bind tools: %v", err)
 	}
 	if _, err := s.m.pg.CreateTrigger(&db.AgentTrigger{
-		AgentKey:        "scope-hygiene",
+		AgentKey:        "scope_hygiene",
 		Enabled:         true,
 		OnToolCall:      true,
 		ToolNames:       []string{"insert_assets"},
