@@ -69,6 +69,14 @@ PEASS_VERSION="${PEASS_VERSION:-20261202-1c3baba4}"
 LINPEAS_SHA256_AMD64="${LINPEAS_SHA256_AMD64:-535708c51f49cecb488321b905313123ba3b841b4ed410122af2ae22385b9429}"
 LINPEAS_SHA256_ARM64="${LINPEAS_SHA256_ARM64:-ac9caba96e75289459e0a3aa4a63034b50fe1887ef30f8dc816a8d31420d446d}"
 WINPEAS_SHA256="${WINPEAS_SHA256:-8cbae3b0ac3e7a40ea9aa2cc5c8296af025c918788031104aa17f988a7f73e0b}"
+# mimikatz: Windows PE, so staged as a file for upload, never executed here.
+# Upstream has no semver and no release since 2022; tag pin is the whole story.
+MIMIKATZ_VERSION="${MIMIKATZ_VERSION:-2.2.0-20220919}"
+MIMIKATZ_SHA256="${MIMIKATZ_SHA256:-7accd179e8a6b2fc907e7e8d087c52a7f48084852724b03d25bebcada1acbca5}"
+# Credential-dumping parsers, all pure python, all pinned.
+PYPYKATZ_VERSION="${PYPYKATZ_VERSION:-0.6.13}"
+LSASSY_VERSION="${LSASSY_VERSION:-3.1.16}"
+DONPAPI_VERSION="${DONPAPI_VERSION:-2.0.1}"
 # build-essential + python3-dev: netexec depends on netifaces, which ships no
 # wheel for this interpreter, so pip compiles it. Builder stage only, so the
 # toolchain never reaches the runtime image.
@@ -293,6 +301,20 @@ set -eux; \
     fetchbin "$gh/peass-ng/PEASS-ng/releases/download/$PEASS_VERSION/winPEASx64.exe" \
       "$WINPEAS_SHA256" winPEASx64.exe
 
+# mimikatz: Windows PE, uploaded to the target and run there. The trunk zip holds
+# both arches under x64/ and Win32/ with the same filename, so fetch() cannot be
+# used (it installs by name and the two would collide). Rename on install.
+rm -rf /tmp/mk; mkdir -p /tmp/mk
+curl -fsSL "$gh/gentilkiwi/mimikatz/releases/download/$MIMIKATZ_VERSION/mimikatz_trunk.zip" -o /tmp/mk/mk.zip
+got="$(sha256sum /tmp/mk/mk.zip | cut -d' ' -f1)"
+if [ "$MIMIKATZ_SHA256" != "$got" ]; then echo "checksum mismatch mimikatz: want $MIMIKATZ_SHA256 got $got" >&2; exit 1; fi
+unzip -q /tmp/mk/mk.zip -d /tmp/mk/x
+install -m 0755 /tmp/mk/x/x64/mimikatz.exe /out/mimikatz.exe
+install -m 0755 /tmp/mk/x/Win32/mimikatz.exe /out/mimikatz32.exe
+rm -rf /tmp/mk
+[ -f /out/mimikatz.exe ] || { echo "mimikatz.exe not staged" >&2; exit 1; }
+[ -f /out/mimikatz32.exe ] || { echo "mimikatz32.exe not staged" >&2; exit 1; }
+
 # kerbrute publishes amd64 only. Bare binary in /out, so no /opt tree.
 if [ "${TARGETARCH:-amd64}" = amd64 ]; then
   fetchbin "$gh/ropnop/kerbrute/releases/download/$KERBRUTE_VERSION/kerbrute_linux_amd64" \
@@ -305,7 +327,23 @@ fi
 set -eux; \
     python3 -m venv /opt/pytools; \
     /opt/pytools/bin/pip install --no-cache-dir -q \
-      requests pycryptodomex ldap3 pyyaml dnspython pysocks impacket; \
+    requests pycryptodomex ldap3 pyyaml dnspython pysocks impacket \
+    "pypykatz==$PYPYKATZ_VERSION" "lsassy==$LSASSY_VERSION" "donpapi==$DONPAPI_VERSION"; \
+    # impacket ships its console scripts as .data/scripts/*.py, which pip drops in
+    # the venv bin. Wrap every one out to /out by bare name. Generic loop, not a
+    # hardcoded list: impacket adds scripts between releases and a fixed list
+    # silently rots. Only impacket puts .py in this venv, so the glob is exact.
+    for f in /opt/pytools/bin/*.py; do \
+      s="$(basename "$f" .py)"; \
+      printf '#!/bin/sh\nexec /opt/pytools/bin/python /opt/pytools/bin/%s.py "$@"\n' "$s" > "/out/$s"; \
+    done; \
+    # Same for the three creds parsers: their console scripts land in the venv bin.
+    for s in pypykatz lsassy donpapi; do \
+      [ -x "/opt/pytools/bin/$s" ] || { echo "$s console script missing" >&2; exit 1; }; \
+      printf '#!/bin/sh\nexec /opt/pytools/bin/%s "$@"\n' "$s" > "/out/$s"; \
+    done; \
+    for f in /opt/pytools/bin/*.py; do chmod 0755 "/out/$(basename "$f" .py)"; done; \
+    chmod 0755 /out/pypykatz /out/lsassy /out/donpapi; \
     gitpin https://github.com/tarunkant/Gopherus "$GOPHERUS_COMMIT" /opt/gopherus; \
     gitpin https://github.com/swisskyrepo/SSRFmap "$SSRFMAP_COMMIT" /opt/ssrfmap; \
     gitpin https://github.com/cddmp/enum4linux-ng "$ENUM4LINUX_NG_COMMIT" /opt/enum4linux-ng; \
@@ -339,7 +377,10 @@ set -eux; \
     chmod -R a+rX /opt/pytools /opt/pipx /opt/gopherus /opt/ssrfmap /opt/enum4linux-ng /opt/jwt_tool /opt/netexec /opt/sstimap /opt/commix /opt/smuggler /opt/cloud_enum; \
     for b in nuclei httpx subfinder katana amass dnsx naabu tlsx cdncheck ffuf dalfox \
     interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection \
-    sstimap commix smuggler cloud_enum certipy bloodhound-python subjack linpeas sliver-server sliver-client; do \
+    sstimap commix smuggler cloud_enum certipy bloodhound-python subjack linpeas sliver-server sliver-client \
+    secretsdump dpapi dpapidump getST getTGT getNPUsers getUserSPNs ticketer ticketConverter \
+    goldenPac raiseChild regsecrets reg dacledit owneredit rbcd addcomputer changepasswd \
+    lookupsid samrdump wmiexec psexec smbclient ntlmrelayx mssqlclient pypykatz lsassy donpapi; do \
     [ -x "/out/$b" ] || { echo "$b not staged" >&2; exit 1; }; done; \
     [ -f /out/winPEASx64.exe ] || { echo "winPEASx64.exe not staged" >&2; exit 1; }
 

@@ -177,9 +177,13 @@ RUN set -eux; \
     interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap \
     enum4linux-ng jwt_tool nxc frida objection hashcat xxd binwalk checksec apktool mitmproxy \
     sstimap commix smuggler cloud_enum certipy bloodhound-python subjack linpeas \
-    sliver-server sliver-client chisel ligolo-agent ligolo-proxy; do \
+    sliver-server sliver-client chisel ligolo-agent ligolo-proxy \
+    secretsdump dpapi dpapidump getST getTGT getNPUsers getUserSPNs ticketer ticketConverter \
+    goldenPac raiseChild regsecrets reg dacledit owneredit rbcd addcomputer changepasswd \
+    lookupsid samrdump wmiexec psexec smbclient ntlmrelayx mssqlclient pypykatz lsassy donpapi; do \
     command -v "$b" >/dev/null || { echo "panel image is missing $b" >&2; exit 1; }; done; \
     test -f /usr/local/bin/winPEASx64.exe; \
+    test -f /usr/local/bin/mimikatz.exe; test -f /usr/local/bin/mimikatz32.exe; \
     jadx --version >/dev/null; \
     java -jar /opt/ysoserial/ysoserial-all.jar 2>&1 | grep -q ysoserial; \
     /opt/pytools/bin/python -c 'import impacket, ldap3'; \

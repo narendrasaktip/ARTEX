@@ -201,10 +201,14 @@ update_docker(){
     for b in hashcat xxd binwalk checksec apktool mitmproxy java ruby gcc make pipx unzip \
       interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection \
       sstimap commix smuggler cloud_enum subjack linpeas sliver-server sliver-client certipy bloodhound-python \
-      bbot chisel ligolo-agent ligolo-proxy; do
+      bbot chisel ligolo-agent ligolo-proxy \
+      secretsdump dpapi dpapidump getST getTGT getNPUsers getUserSPNs ticketer ticketConverter \
+      goldenPac raiseChild regsecrets reg dacledit owneredit rbcd addcomputer changepasswd \
+      lookupsid samrdump wmiexec psexec smbclient ntlmrelayx mssqlclient pypykatz lsassy donpapi; do
       command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }
     done
     test -f /usr/local/bin/winPEASx64.exe
+    test -f /usr/local/bin/mimikatz.exe; test -f /usr/local/bin/mimikatz32.exe
     node -e "require(\"puppeteer\")"
     python3 -c "import aiohttp"
     test -f /app/skills/api-recon/wordlists/api.txt' >/dev/null

@@ -1317,6 +1317,7 @@ func (s *Server) seedScopeHygieneAgent() {
 // up has a technique to run instead of a bare msf module guess.
 var exploitAgentSkills = []string{
 	"exploit-db", "metasploit", "payload-c2", "local-privesc",
+	"credential-dumping",
 	"sqli", "xss", "ssti", "command-injection", "lfi-traversal",
 	"idor-bola", "file-upload", "business-logic", "http-smuggling",
 	"subdomain-takeover",

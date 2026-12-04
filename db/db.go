@@ -486,6 +486,9 @@ var builtinSkillVisibility = map[string][]string{
 	// worker generates and stages, retester re-proves the escalation.
 	"payload-c2":    {"pentest", "worker", "exploit", "retester"},
 	"local-privesc": {"pentest", "worker", "exploit", "retester"},
+	// credential access: exploit agent owns the session and dumps, worker
+	// stages and parses, retester re-proves a captured credential.
+	"credential-dumping": {"pentest", "worker", "exploit", "retester"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default
