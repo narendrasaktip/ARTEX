@@ -204,7 +204,8 @@ update_docker(){
       bbot chisel ligolo-agent ligolo-proxy \
       secretsdump dpapi dpapidump getST getTGT getNPUsers getUserSPNs ticketer ticketConverter \
       goldenPac raiseChild regsecrets reg dacledit owneredit rbcd addcomputer changepasswd \
-      lookupsid samrdump wmiexec psexec smbclient ntlmrelayx mssqlclient pypykatz lsassy donpapi; do
+      lookupsid samrdump wmiexec psexec smbclient ntlmrelayx mssqlclient pypykatz lsassy donpapi \
+      pwsh monkey365; do
       command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }
     done
     test -f /usr/local/bin/winPEASx64.exe

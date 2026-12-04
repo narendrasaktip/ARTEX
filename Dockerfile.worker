@@ -26,7 +26,7 @@ RUN set -eux; \
     proxychains4 sshpass wafw00f gobuster wfuzz sslscan testssl.sh python-is-python3 \
     dnsrecon dnsenum python3-impacket python3-paramiko python3-scapy libpcap0.8 xz-utils \
     hashcat binutils file openssl xxd binwalk checksec apktool mitmproxy \
-    default-jre-headless ruby ruby-dev gcc make python3-venv pipx unzip; \
+    default-jre-headless ruby ruby-dev gcc make python3-venv pipx unzip libicu72 libssl3; \
     rm -rf /var/lib/apt/lists/*; \
     groupadd -g 10001 exec; \
     useradd -u 10001 -g 10001 -d /home/exec -m -s /bin/bash exec; \
@@ -99,6 +99,10 @@ COPY --from=tools /opt/sstimap /opt/sstimap
 COPY --from=tools /opt/commix /opt/commix
 COPY --from=tools /opt/smuggler /opt/smuggler
 COPY --from=tools /opt/cloud_enum /opt/cloud_enum
+# pwsh + Monkey365: /usr/local/bin/pwsh is a symlink into /opt/pwsh, so the tree
+# must exist here too. Monkey365 is imported by absolute path from /opt.
+COPY --from=tools /opt/pwsh /opt/pwsh
+COPY --from=tools /opt/monkey365 /opt/monkey365
 # bbot recursive recon orchestrator: skills/bbot-recon names it, so the sandbox
 # must actually have it. Same pinned hashed lock as the panel image, own venv.
 # Module deps preinstalled (--install-all-deps) because runtime egress is
@@ -140,7 +144,8 @@ RUN chmod 0755 /usr/local/bin/artex-exec-wrap; \
     bbot chisel ligolo-agent ligolo-proxy \
     secretsdump dpapi dpapidump getST getTGT getNPUsers getUserSPNs ticketer ticketConverter \
     goldenPac raiseChild regsecrets reg dacledit owneredit rbcd addcomputer changepasswd \
-    lookupsid samrdump wmiexec psexec smbclient ntlmrelayx mssqlclient pypykatz lsassy donpapi; do \
+    lookupsid samrdump wmiexec psexec smbclient ntlmrelayx mssqlclient pypykatz lsassy donpapi \
+    pwsh monkey365; do \
     command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }; done; \
     test -f /usr/local/bin/winPEASx64.exe; \
     test -f /usr/local/bin/mimikatz.exe; test -f /usr/local/bin/mimikatz32.exe; \

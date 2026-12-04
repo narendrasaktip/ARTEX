@@ -445,6 +445,7 @@ var builtinSkillVisibility = map[string][]string{
 	"ssrf":             {"pentest", "worker"},
 	"deserialization":  {"pentest", "worker"},
 	"cloud-k8s":        {"pentest", "worker"},
+	"cloud-m365":       {"pentest", "worker"},
 	"active-directory": {"pentest", "worker"},
 	"mobile":           {"pentest", "worker"},
 	"api-security":     {"pentest", "worker"},

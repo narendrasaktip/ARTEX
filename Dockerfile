@@ -93,7 +93,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     hashcat hydra john ncrack openssh-client ssh-audit sshpass \
     binutils file openssl binwalk checksec apktool mitmproxy \
     default-jre-headless ruby ruby-dev gcc make python3-venv pipx \
-    python3.11 \
+    python3.11 libicu72 libssl3 \
     && rm -rf /var/lib/apt/lists/*
 # Python packages needed by agent-generated scripts
 RUN pip install --no-cache-dir --break-system-packages \
@@ -153,6 +153,10 @@ COPY --from=tools /opt/sstimap /opt/sstimap
 COPY --from=tools /opt/commix /opt/commix
 COPY --from=tools /opt/smuggler /opt/smuggler
 COPY --from=tools /opt/cloud_enum /opt/cloud_enum
+# pwsh + Monkey365: /usr/local/bin/pwsh is a symlink into /opt/pwsh, so the tree
+# must exist here too. Monkey365 is imported by absolute path from /opt.
+COPY --from=tools /opt/pwsh /opt/pwsh
+COPY --from=tools /opt/monkey365 /opt/monkey365
 # Read by nuclei in preference to $HOME/nuclei-templates, so root and the executor
 # resolve the same set. The directory stays root-owned and world-readable; scans
 # never need to write to it. The second variable keeps the set frozen: without it a
@@ -180,7 +184,8 @@ RUN set -eux; \
     sliver-server sliver-client chisel ligolo-agent ligolo-proxy \
     secretsdump dpapi dpapidump getST getTGT getNPUsers getUserSPNs ticketer ticketConverter \
     goldenPac raiseChild regsecrets reg dacledit owneredit rbcd addcomputer changepasswd \
-    lookupsid samrdump wmiexec psexec smbclient ntlmrelayx mssqlclient pypykatz lsassy donpapi; do \
+    lookupsid samrdump wmiexec psexec smbclient ntlmrelayx mssqlclient pypykatz lsassy donpapi \
+    pwsh monkey365; do \
     command -v "$b" >/dev/null || { echo "panel image is missing $b" >&2; exit 1; }; done; \
     test -f /usr/local/bin/winPEASx64.exe; \
     test -f /usr/local/bin/mimikatz.exe; test -f /usr/local/bin/mimikatz32.exe; \

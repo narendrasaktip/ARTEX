@@ -77,6 +77,13 @@ MIMIKATZ_SHA256="${MIMIKATZ_SHA256:-7accd179e8a6b2fc907e7e8d087c52a7f48084852724
 PYPYKATZ_VERSION="${PYPYKATZ_VERSION:-0.6.13}"
 LSASSY_VERSION="${LSASSY_VERSION:-3.1.16}"
 DONPAPI_VERSION="${DONPAPI_VERSION:-2.0.1}"
+# pwsh + Monkey365: Monkey365 is a PowerShell module that reads M365/Entra/Azure
+# configuration over the Graph and ARM APIs. packages.microsoft.com publishes no
+# arm64 powershell package, so the GitHub tarball is the only both-arch path.
+PWSH_VERSION="${PWSH_VERSION:-7.4.22}"
+PWSH_SHA256_X64="${PWSH_SHA256_X64:-9de443bef974f219c98a33b0f4096aace7f30b42188f37a1b14c5da7e82c8a6a}"
+PWSH_SHA256_ARM64="${PWSH_SHA256_ARM64:-ef95973facf60cf735f6d8caef3383394b9e8200cbd078d6068f7e14ca6b9078}"
+MONKEY365_COMMIT="${MONKEY365_COMMIT:-1175c657b909b09541abbdc26efe14473fd9582f}"
 # build-essential + python3-dev: netexec depends on netifaces, which ships no
 # wheel for this interpreter, so pip compiles it. Builder stage only, so the
 # toolchain never reaches the runtime image.
@@ -84,6 +91,7 @@ apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl git unzip dpkg zstd \
       python3-venv pipx default-jre-headless \
       build-essential python3-dev \
+      libicu72 libssl3 \
     && rm -rf /var/lib/apt/lists/*
 set -eux; \
     case "${TARGETARCH:-amd64}" in \
@@ -95,7 +103,8 @@ set -eux; \
              TLSX_SUM="$TLSX_SHA256_AMD64"; CDNCHECK_SUM="$CDNCHECK_SHA256_AMD64"; \
              AMASS_SUM="$AMASS_SHA256_AMD64"; \
              SLIVER_SERVER_SUM="$SLIVER_SERVER_SHA256_AMD64"; SLIVER_CLIENT_SUM="$SLIVER_CLIENT_SHA256_AMD64"; \
-             SUBJACK_SUM="$SUBJACK_SHA256_AMD64"; LINPEAS_SUM="$LINPEAS_SHA256_AMD64" ;; \
+             SUBJACK_SUM="$SUBJACK_SHA256_AMD64"; LINPEAS_SUM="$LINPEAS_SHA256_AMD64"; \
+             PWSH_ARCH=x64; PWSH_SUM="$PWSH_SHA256_X64" ;; \
       arm64) PD_ARCH=arm64; FFUF_ARCH=arm64; DALFOX_ARCH=aarch64; \
              NUCLEI_SUM="$NUCLEI_SHA256_ARM64"; HTTPX_SUM="$HTTPX_SHA256_ARM64"; \
              SUBFINDER_SUM="$SUBFINDER_SHA256_ARM64"; KATANA_SUM="$KATANA_SHA256_ARM64"; \
@@ -104,7 +113,8 @@ set -eux; \
              TLSX_SUM="$TLSX_SHA256_ARM64"; CDNCHECK_SUM="$CDNCHECK_SHA256_ARM64"; \
              AMASS_SUM="$AMASS_SHA256_ARM64"; \
              SLIVER_SERVER_SUM="$SLIVER_SERVER_SHA256_ARM64"; SLIVER_CLIENT_SUM="$SLIVER_CLIENT_SHA256_ARM64"; \
-             SUBJACK_SUM="$SUBJACK_SHA256_ARM64"; LINPEAS_SUM="$LINPEAS_SHA256_ARM64" ;; \
+             SUBJACK_SUM="$SUBJACK_SHA256_ARM64"; LINPEAS_SUM="$LINPEAS_SHA256_ARM64"; \
+             PWSH_ARCH=arm64; PWSH_SUM="$PWSH_SHA256_ARM64" ;; \
       *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     mkdir -p /out; \
@@ -315,6 +325,26 @@ rm -rf /tmp/mk
 [ -f /out/mimikatz.exe ] || { echo "mimikatz.exe not staged" >&2; exit 1; }
 [ -f /out/mimikatz32.exe ] || { echo "mimikatz32.exe not staged" >&2; exit 1; }
 
+# pwsh + Monkey365: cloud config assessment for M365/Entra/Azure. The tarball
+# extracts flat, so the binary lands at /opt/pwsh/pwsh and /out/pwsh is a
+# symlink. Monkey365 is imported by absolute path; the wrapper splats argv into
+# Invoke-Monkey365 so the agent passes -Instance/-Environment/-ExportPath as-is.
+set -eux; \
+    rm -rf /tmp/pw; mkdir -p /tmp/pw /opt/pwsh; \
+    curl -fsSL "$gh/PowerShell/PowerShell/releases/download/v$PWSH_VERSION/powershell-$PWSH_VERSION-linux-$PWSH_ARCH.tar.gz" -o /tmp/pw/p.tgz; \
+    got="$(sha256sum /tmp/pw/p.tgz | cut -d' ' -f1)"; \
+    if [ "$PWSH_SUM" != "$got" ]; then echo "checksum mismatch pwsh: want $PWSH_SUM got $got" >&2; exit 1; fi; \
+    tar -xzf /tmp/pw/p.tgz -C /opt/pwsh; \
+    chmod 0755 /opt/pwsh/pwsh; \
+    ln -sf /opt/pwsh/pwsh /out/pwsh; \
+    rm -rf /tmp/pw; \
+    [ -x /out/pwsh ] || { echo "pwsh not staged" >&2; exit 1; }; \
+    gitpin https://github.com/silverhack/monkey365 "$MONKEY365_COMMIT" /opt/monkey365; \
+    printf 'Import-Module /opt/monkey365/src/monkey365\nInvoke-Monkey365 @args\n' > /opt/monkey365/run.ps1; \
+    printf '#!/bin/sh\nexec /opt/pwsh/pwsh -NoProfile -NonInteractive -File /opt/monkey365/run.ps1 "$@"\n' > /out/monkey365; \
+    chmod 0755 /out/monkey365; \
+    chmod -R a+rX /opt/pwsh /opt/monkey365
+
 # kerbrute publishes amd64 only. Bare binary in /out, so no /opt tree.
 if [ "${TARGETARCH:-amd64}" = amd64 ]; then
   fetchbin "$gh/ropnop/kerbrute/releases/download/$KERBRUTE_VERSION/kerbrute_linux_amd64" \
@@ -380,7 +410,8 @@ set -eux; \
     sstimap commix smuggler cloud_enum certipy bloodhound-python subjack linpeas sliver-server sliver-client \
     secretsdump dpapi dpapidump getST getTGT getNPUsers getUserSPNs ticketer ticketConverter \
     goldenPac raiseChild regsecrets reg dacledit owneredit rbcd addcomputer changepasswd \
-    lookupsid samrdump wmiexec psexec smbclient ntlmrelayx mssqlclient pypykatz lsassy donpapi; do \
+    lookupsid samrdump wmiexec psexec smbclient ntlmrelayx mssqlclient pypykatz lsassy donpapi \
+    pwsh monkey365; do \
     [ -x "/out/$b" ] || { echo "$b not staged" >&2; exit 1; }; done; \
     [ -f /out/winPEASx64.exe ] || { echo "winPEASx64.exe not staged" >&2; exit 1; }
 
