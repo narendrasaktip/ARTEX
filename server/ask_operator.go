@@ -57,8 +57,19 @@ func (s *Server) toolAskOperator() actool.CoreTool {
 				return actool.Errorf("Error: question is required"), nil
 			}
 			ri := agent.RunInfoFrom(ctx)
-			if ri.TaskID == 0 || ri.IntentID == 0 {
-				return actool.Errorf("Error: ask_operator can only be used inside a worker intent run"), nil
+			if ri.IntentID == 0 {
+				// Chat agents (pentest, exploit, triage, reporter) have no intent to
+				// pause. Their prompt still tells them to hand off environmental
+				// blocks, so post the question into the conversation transcript and
+				// let the turn end — the operator's next message is the answer.
+				if convID := intercept.ConvIDFromContext(ctx); convID > 0 {
+					act := askOperatorActivity("OPERATOR INPUT REQUESTED: "+q, nil, nil)
+					if _, err := s.m.pg.AppendConvActivity(convID, act); err != nil {
+						return actool.Errorf("Error: " + err.Error()), nil
+					}
+					return actool.Text("Question posted to the operator. Stop here and wait: their next message is your answer."), nil
+				}
+				return actool.Errorf("Error: ask_operator can only be used inside a worker intent run or a chat session"), nil
 			}
 			taskID := fmt.Sprintf("%d", ri.TaskID)
 			t := s.m.ResolveTask(taskID)

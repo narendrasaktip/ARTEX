@@ -405,14 +405,11 @@ ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
 // builtinSkillVisibility maps a shipped skill's directory name → the built-in
 // agent keys that should see it by default. The skill FILES themselves live on the
 // filesystem (SkillDir, loaded by norma at runtime); DB only carries this visibility
-// binding. Skills omitted here (e.g. playwright-cli, scopesentry) ship invisible by
-// default — the user turns them on per-agent when needed. scopesentry additionally
-// declares `mcps: ScopeSentry`, which only takes effect once it's made visible and
-// that MCP is enabled/configured.
+// binding. Every shipped skill is listed: a skill nobody can see is a skill nobody
+// uses. scopesentry additionally declares `mcps: ScopeSentry`, which only takes
+// effect once that MCP is enabled/configured.
 var builtinSkillVisibility = map[string][]string{
 	"api-recon":        {"pentest", "worker"},
-	"exploit-db":       {"pentest", "worker", "exploit"},
-	"metasploit":       {"pentest", "worker", "exploit"},
 	"graphql":          {"pentest", "worker"},
 	"jwt-oauth":        {"pentest", "worker"},
 	"ssrf":             {"pentest", "worker"},
@@ -422,6 +419,23 @@ var builtinSkillVisibility = map[string][]string{
 	"mobile":           {"pentest", "worker"},
 	"api-security":     {"pentest", "worker"},
 	"bbot-recon":       {"pentest", "worker"},
+	// source / binary analysis: the worker is the one that runs the tools, the
+	// pentest agent needs them for the same reason.
+	"codeaudit":               {"pentest", "worker"},
+	"third-party-code-review": {"pentest", "worker"},
+	"patch-diff":              {"pentest", "worker"},
+	"rea":                     {"pentest", "worker"},
+	"ghidra":                  {"pentest", "worker"},
+	"edr-bypass-re":           {"pentest", "worker"},
+	// browser driving: pentest only — the worker already has the shared browser MCP.
+	"playwright-cli": {"pentest"},
+	// scope bookkeeping: the scope_hygiene agent owns the asset graph, so it is the
+	// one agent that must be able to read the scope tooling.
+	"scopesentry": {"pentest", "scope_hygiene"},
+	// retester re-verifies an existing finding, so it needs the same exploit
+	// lookup the exploit agent has.
+	"exploit-db": {"pentest", "worker", "exploit", "retester"},
+	"metasploit": {"pentest", "worker", "exploit", "retester"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default

@@ -336,15 +336,29 @@ func (t *ToolSet) DropCoverageTools(tools []actool.CoreTool) []actool.CoreTool {
 // arbitrary task, then Call these — so cross-task reads/hint reuse the exact
 // same logic as the in-task tools. (readTool ignores ToolContext, so Call(…,nil)
 // is safe; add_hint is a writeTool but also doesn't deref the context here.)
-func (t *ToolSet) GraphOverviewTool() actool.CoreTool      { return t.graphOverview() }
-func (t *ToolSet) ListFindingsTool() actool.CoreTool       { return t.listFindings() }
-func (t *ToolSet) GetWorkerTraceTool() actool.CoreTool     { return t.getWorkerTrace() }
-func (t *ToolSet) ListWorkerTracesTool() actool.CoreTool   { return t.listWorkerTraces() }
-func (t *ToolSet) SearchWorkerTracesTool() actool.CoreTool { return t.searchAllWorkerTraces() }
-func (t *ToolSet) NodeDetailTool() actool.CoreTool         { return t.nodeDetail() }
-func (t *ToolSet) AddHintTool() actool.CoreTool            { return t.addHint() }
-func (t *ToolSet) SetGoalsTool() actool.CoreTool           { return t.setGoals() }
-func (t *ToolSet) SetConstraintsTool() actool.CoreTool     { return t.setConstraints() }
+func (t *ToolSet) GraphOverviewTool() actool.CoreTool       { return t.graphOverview() }
+func (t *ToolSet) ListFindingsTool() actool.CoreTool        { return t.listFindings() }
+func (t *ToolSet) ListFactsTool() actool.CoreTool           { return t.listFacts() }
+func (t *ToolSet) GetWorkerTraceTool() actool.CoreTool      { return t.getWorkerTrace() }
+func (t *ToolSet) ListWorkerTracesTool() actool.CoreTool    { return t.listWorkerTraces() }
+func (t *ToolSet) SearchWorkerTracesTool() actool.CoreTool  { return t.searchAllWorkerTraces() }
+func (t *ToolSet) NodeDetailTool() actool.CoreTool          { return t.nodeDetail() }
+func (t *ToolSet) AddHintTool() actool.CoreTool             { return t.addHint() }
+func (t *ToolSet) SetGoalsTool() actool.CoreTool            { return t.setGoals() }
+func (t *ToolSet) SetConstraintsTool() actool.CoreTool      { return t.setConstraints() }
+func (t *ToolSet) GoalMetTool() actool.CoreTool             { return t.goalMet() }
+func (t *ToolSet) RecordCoverageTool() actool.CoreTool      { return t.recordCoverage() }
+func (t *ToolSet) ListUntestedAssetsTool() actool.CoreTool  { return t.listUntestedAssets() }
+func (t *ToolSet) AddTaskScopeTool() actool.CoreTool        { return t.addTaskScope() }
+func (t *ToolSet) RecordFactTool() actool.CoreTool          { return t.recordFact() }
+func (t *ToolSet) TaskBriefTool() actool.CoreTool           { return t.taskBriefTool() }
+func (t *ToolSet) AddFindingTool() actool.CoreTool          { return t.addFinding() }
+func (t *ToolSet) ListAssetsTool() actool.CoreTool          { return t.listAssets() }
+func (t *ToolSet) InsertAssetsTool() actool.CoreTool        { return t.insertAssets() }
+func (t *ToolSet) ListCompaniesTool() actool.CoreTool       { return t.listCompanies() }
+func (t *ToolSet) AddCompanyScopeTool() actool.CoreTool     { return t.addCompanyScope() }
+func (t *ToolSet) SaveTaskCredentialTool() actool.CoreTool  { return t.saveTaskCredential() }
+func (t *ToolSet) ListTaskCredentialsTool() actool.CoreTool { return t.listTaskCredentials() }
 
 // SetEnrich wires the async enrichment engine (DNS/HTTP auto-completion).
 func (t *ToolSet) SetEnrich(e EnrichTrigger) { t.enrich = e }

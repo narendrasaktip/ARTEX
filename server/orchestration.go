@@ -166,8 +166,21 @@ func (s *Server) delegateToTask(ctx context.Context, in json.RawMessage, pick fu
 	delete(m, "task_id")
 	inner, _ := json.Marshal(m)
 	tsx := agent.NewToolSet(t.Store, "orchestrator")
+	// The task id is what report_finding stamps on the finding, what insert_assets
+	// uses for the auto-scope row, and what the coverage ledger keys on. Without it
+	// a delegated write lands as a task-less write (TaskID 0) and the finding is
+	// orphaned from the task it was found in.
+	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
+	tsx.SetTaskID(taskID)
 	if s.m.Assets() != nil {
 		tsx.SetAssetStore(s.m.Assets(), s.m.Assets().Companies())
+		// Coverage is a per-task switch; a read failure leaves it on, matching
+		// agent.coverageOn.
+		on := true
+		if enabled, err := s.m.Assets().CoverageEnabled(taskID); err == nil {
+			on = enabled
+		}
+		tsx.SetCoverageEnabled(on)
 	}
 	tsx.SetNotify(t.Notify)                                // generic wake-up (write ops without a dedicated callback go through it; no-op for read tools)
 	tsx.SetResumeTask(func() { s.reviveTaskFromAgent(t) }) // set_goals → pulls a completed/paused task back to running (never timed-out/settling/budget-exhausted)
@@ -176,25 +189,64 @@ func (s *Server) delegateToTask(ctx context.Context, in json.RawMessage, pick fu
 	return pick(tsx).Call(ctx, inner, nil)
 }
 
-// buildDomainReg extends buildDomainReg(as) with task_id-delegating wrappers
-// for set_goals and set_constraints so task-less orchestration agents (Auto)
-// can manage goals and constraints on existing tasks via the same tool keys
-// without colliding with per-task MainAgent/Goals instances.
+// buildDomainReg extends buildDomainReg(as) with task_id-delegating wrappers so
+// task-less chat agents (pentest, exploit, triage, reporter, scope_hygiene, auto)
+// can drive per-task tools on an existing task. Chat agents carry no per-task
+// ToolSet, so a needExploration tool bound to them is otherwise a dead tool.
 func (s *Server) buildDomainReg() map[string]actool.CoreTool {
 	reg := buildDomainReg(s.m.Assets())
 	if reg == nil {
 		reg = make(map[string]actool.CoreTool)
 	}
 	ts := agent.NewToolSet(nil, "")
-	sg := ts.SetGoalsTool()
-	reg["set_goals"] = wrTool("set_goals", sg.Description(), sg.InputSchema(), func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
-		return s.delegateToTask(ctx, in, (*agent.ToolSet).SetGoalsTool)
-	})
-	sc := ts.SetConstraintsTool()
-	reg["set_constraints"] = wrTool("set_constraints", sc.Description(), sc.InputSchema(), func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
-		return s.delegateToTask(ctx, in, (*agent.ToolSet).SetConstraintsTool)
-	})
+	for _, d := range []struct {
+		key  string
+		pick func(*agent.ToolSet) actool.CoreTool
+	}{
+		{"set_goals", (*agent.ToolSet).SetGoalsTool},
+		{"set_constraints", (*agent.ToolSet).SetConstraintsTool},
+		{"goal_met", (*agent.ToolSet).GoalMetTool},
+		{"record_fact", (*agent.ToolSet).RecordFactTool},
+		{"task_brief", (*agent.ToolSet).TaskBriefTool},
+		{"list_facts", (*agent.ToolSet).ListFactsTool},
+		{"graph_overview", (*agent.ToolSet).GraphOverviewTool},
+		{"node_detail", (*agent.ToolSet).NodeDetailTool},
+		{"list_findings", (*agent.ToolSet).ListFindingsTool},
+		{"list_assets", (*agent.ToolSet).ListAssetsTool},
+		{"insert_assets", (*agent.ToolSet).InsertAssetsTool},
+		{"list_companies", (*agent.ToolSet).ListCompaniesTool},
+		{"add_company_scope", (*agent.ToolSet).AddCompanyScopeTool},
+		{"report_finding", (*agent.ToolSet).AddFindingTool},
+		{"save_task_credential", (*agent.ToolSet).SaveTaskCredentialTool},
+		{"list_task_credentials", (*agent.ToolSet).ListTaskCredentialsTool},
+		// coverage ledger: the pentest agent is its own planner, so it is the one
+		// task-less agent that has to record what it examined and read what is left.
+		// record_coverage refuses on its own when the task has coverage switched off.
+		{"record_coverage", (*agent.ToolSet).RecordCoverageTool},
+		{"list_untested_assets", (*agent.ToolSet).ListUntestedAssetsTool},
+		{"add_task_scope", (*agent.ToolSet).AddTaskScopeTool},
+	} {
+		d := d
+		proto := d.pick(ts)
+		reg[d.key] = wrTool(d.key, proto.Description(), proto.InputSchema(), func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+			return s.delegateOrLocal(ctx, in, proto, d.pick)
+		})
+	}
 	return reg
+}
+
+// delegateOrLocal runs the tool against the task named by task_id, or against
+// the task-less instance when task_id is absent — so agents that already work
+// without a task (auto's report_finding/goal_met) keep working.
+func (s *Server) delegateOrLocal(ctx context.Context, in json.RawMessage, local actool.CoreTool, pick func(*agent.ToolSet) actool.CoreTool) (actool.Result, error) {
+	var head struct {
+		TaskID string `json:"task_id"`
+	}
+	_ = json.Unmarshal(in, &head)
+	if strings.TrimSpace(head.TaskID) == "" {
+		return local.Call(ctx, in, nil)
+	}
+	return s.delegateToTask(ctx, in, pick)
 }
 
 // --- tools ---
@@ -593,7 +645,7 @@ func (s *Server) seedOrchestrationTools() {
 		}
 		if t.Name() == "ask_operator" {
 			// operator input requests are an executor concern (captcha/OTP walls)
-			bindings = json.RawMessage(`["worker","pentest"]`)
+			bindings = json.RawMessage(`["worker","pentest","exploit"]`)
 		}
 		_ = s.m.PG().SeedTool(t.Name(), t.Description(), schema, bindings)
 	}
@@ -630,9 +682,28 @@ func (s *Server) seedOrchestrationTools() {
 	s.seedFactSourceSchema()          // source enum on record_fact, added once per DB
 	s.refreshRecordFactContract()     // record_fact publishes the facts-only contract (one-time)
 	s.seedTaskScopeDescription()      // add_task_scope: "coverage scope, not enforced" replaces the authorization-boundary text
-	// Note: pentest's default tool bindings need no migration — BuiltinToolSeeds already seeds
-	// list_assets/insert_assets/report_finding/list_findings/list_companies together with
-	// pentest at fresh initialization (no old DBs exist in this project, so no migration).
+	s.seedPentestBindings()           // pentest: full task loop (planning, facts, graph reads, findings, creds) — one-time
+}
+
+// seedPentestBindings gives the solo pentest agent the whole task loop. Its prompt
+// claims it is its own planner and executor, but it runs task-less, so every one of
+// these is served by the task_id-delegating wrapper in Server.buildDomainReg.
+// AddAgentToToolBinding is idempotent, so this also covers databases seeded before
+// the binding list in toolcatalog was widened.
+func (s *Server) seedPentestBindings() {
+	if s.m.pg == nil {
+		return
+	}
+	if err := s.m.pg.AddAgentToToolBinding("pentest", []string{
+		"set_goals", "set_constraints", "goal_met", "record_fact", "task_brief",
+		"list_facts", "graph_overview", "node_detail", "list_findings", "report_finding",
+		"list_assets", "insert_assets", "list_companies", "add_company_scope",
+		"save_task_credential", "list_task_credentials",
+		"list_task_findings", "get_task_node_detail", "get_task_graph",
+		"record_coverage", "list_untested_assets", "add_task_scope",
+	}); err != nil {
+		log.Printf("[pentest] default binding failed: %v", err)
+	}
 }
 
 // seedFactSourceSchema adds the source property (closed enum) to the record_fact
@@ -1069,6 +1140,13 @@ func (s *Server) seedReporterAgent() {
 	log.Printf("[reporter] seeded the 'report writer' agent + finding trigger")
 }
 
+// triageToolCallMessage is triage's own copy. It used to share reporterToolCallMessage,
+// which told triage to write the full report — the reporter's duty, not triage's.
+const triageToolCallMessage = "A vulnerability just registered via report_finding. Read finding_id (the standalone vulnerability record ID) and finding_node_id (the exploration node ID) from the returned JSON, " +
+	"then read the finding, its evidence and the task's existing findings (list_task_findings, get_task_node_detail, get_task_worker_trace). " +
+	"Decide one verdict — real, duplicate, or noise — and set severity from measured impact, not from the vuln class name. " +
+	"Write the verdict back with update_finding_report(finding_id=finding_node_id, status, severity, one-paragraph rationale). Do not rewrite the whole report; the reporter does that."
+
 // seedTriageAgent presets a "triage" custom agent (builtin=false, editable/deletable):
 // it fires on the same report_finding trigger as the reporter but runs first in spirit —
 // it decides real / duplicate / noise and sets severity from measured impact, so the
@@ -1108,7 +1186,7 @@ func (s *Server) seedTriageAgent() {
 		Enabled:         true,
 		OnToolCall:      true,
 		ToolNames:       []string{"report_finding"},
-		ToolCallMessage: reporterToolCallMessage,
+		ToolCallMessage: triageToolCallMessage,
 	}); err != nil {
 		log.Printf("[triage] failed to create trigger: %v", err)
 	}
@@ -1143,8 +1221,10 @@ func (s *Server) seedScopeHygieneAgent() {
 	if err := s.m.pg.SetAgentTriggerBehavior("scope_hygiene", "serial", "all", 1); err != nil {
 		log.Printf("[scope_hygiene] failed to set trigger run policy: %v", err)
 	}
+	// record_fact: step 4 of the prompt tells it to record the ambiguity as a fact
+	// so the planner can decide. Without the binding that step was a dead reference.
 	if err := s.m.pg.AddAgentToToolBinding("scope_hygiene", []string{
-		"list_assets", "list_companies", "delete_assets_by_host",
+		"list_assets", "list_companies", "delete_assets_by_host", "record_fact",
 	}); err != nil {
 		log.Printf("[scope_hygiene] failed to bind tools: %v", err)
 	}
@@ -1194,6 +1274,10 @@ func (s *Server) seedExploitAgent() {
 		// Without these the agent cannot set a module's required options from
 		// observed values and falls back to guessing.
 		"get_task_worker_trace", "list_task_worker_traces", "search_task_worker_traces",
+		// traffic binding: a finding this agent registers is only provable once real
+		// traffic is bound to it — prove_goal refuses an unbound finding. Without
+		// these two the agent could register proof it could never close.
+		"get_finding_traffic", "bind_finding_traffic",
 	}); err != nil {
 		log.Printf("[exploit] failed to bind tools: %v", err)
 	}

@@ -97,11 +97,17 @@ func (s *Server) seedFindingWorkflowTools() {
 	}
 	// Upgrade only the original default binding. Customized lists and enabled
 	// flags survive; the one-time flag also preserves future user unbinding.
-	readers := `["worker","reporter"]`
+	readers := `["worker","reporter","pentest"]`
 	for _, key := range []string{"traffic_search", "traffic_get", "traffic_blob", "traffic_messages"} {
 		if _, err := s.m.pg.Exec(`UPDATE tools SET agents=$2::jsonb WHERE key=$1 AND system AND (agents='["worker"]'::jsonb OR (agents @> '["worker","planner","mainagent","auto","pentest"]'::jsonb AND jsonb_array_length(agents)=5))`, key, readers); err != nil {
 			return
 		}
+	}
+	// pentest is its own executor and its prompt tells it to read traffic_search /
+	// traffic_get; without the binding those references were dead. Idempotent, so
+	// it also covers databases already past the array rewrite above.
+	if err := s.m.pg.AddAgentToToolBinding("pentest", []string{"traffic_search", "traffic_get", "traffic_blob", "traffic_messages"}); err != nil {
+		return
 	}
 	if _, err := s.m.pg.Exec(`UPDATE tools SET agents=$1::jsonb WHERE key='get_finding_traffic' AND system AND agents @> '["auto","reporter"]'::jsonb AND jsonb_array_length(agents)=2`, `["auto","reporter","worker","planner","mainagent","pentest"]`); err != nil {
 		return
@@ -136,20 +142,39 @@ func (s *Server) agentFindingTrafficAccess(ctx context.Context, id int64, write 
 	if f == nil {
 		return fmt.Errorf("%w: finding_id=%d. Evidence tools use the standalone finding record ID; read it from the finding_id field of list_task_findings / get_task_node_detail; do not pass id / finding_node_id", db.ErrFindingNotFound, id)
 	}
-	if ri := agent.RunInfoFrom(ctx); ri.TaskID > 0 {
-		task := s.m.ResolveTask(strconv.FormatInt(ri.TaskID, 10))
+	// Trigger-started chat agents (reporter, triage, exploit, pentest) carry no
+	// RunInfo TaskID, only SourceTasks — checking TaskID alone left them able to
+	// touch any task's finding. Empty ids means a manual chat, which stays
+	// unchecked for reads; a write still fails closed.
+	ids := findingCallerTaskIDs(ctx)
+	if len(ids) == 0 {
+		if write {
+			return errors.New("binding traffic requires a task context; manual chats cannot bind evidence")
+		}
+		return nil
+	}
+	inherited := false
+	for _, tid := range ids {
+		task := s.m.ResolveTask(strconv.FormatInt(tid, 10))
 		if task == nil {
-			return errors.New("task not found")
+			continue
 		}
-		_, inherited, allowed := findingProvenanceInTask(task, f.TaskID)
+		_, in, allowed := findingProvenanceInTask(task, f.TaskID)
 		if !allowed {
-			return errors.New("the current task cannot read this finding")
+			continue
 		}
-		if write && inherited {
+		if !in {
+			return nil // the finding belongs to this caller task
+		}
+		inherited = true
+	}
+	if inherited {
+		if write {
 			return errors.New("traffic evidence of an inherited finding is read-only; modify it in the source task")
 		}
+		return nil
 	}
-	return nil
+	return fmt.Errorf("the current task cannot read finding %d: it belongs to another task", f.ID)
 }
 
 // findingCallerTaskIDs returns the task ids the current tool call may act for:

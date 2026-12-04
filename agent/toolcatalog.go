@@ -63,10 +63,21 @@ func builtinToolsByAgent() map[string][]actool.CoreTool {
 		// goal_met: auto runs task-less (nil store), so the tool accepts the claim
 		// without a goal check there — it is the operator-facing "we are done" switch.
 		"auto": {ts.addFinding(), ts.insertAssets(), ts.addCompanyScope(), ts.listAssets(), ts.listCompanies(), ts.setGoals(), ts.setConstraints(), ts.goalMet()},
-		// pentest (solo pentest agent) binds by default: list assets / insert assets /
-		// report finding / list findings / list companies.
-		// New databases are seeded from here; old databases are migrated by seedPentestDefaultBindings.
-		"pentest": {ts.listAssets(), ts.insertAssets(), ts.addFinding(), ts.listFindings(), ts.listCompanies(), ts.saveTaskCredential(), ts.listTaskCredentials()},
+		// pentest (solo pentest agent) is its own planner and executor, so it binds
+		// the whole task loop: goals/constraints, facts, brief, graph reads, findings,
+		// assets, credentials. It runs task-less, so every one of these is served by
+		// the task_id-delegating wrapper in Server.buildDomainReg.
+		// New databases are seeded from here; old databases are migrated by
+		// seedPentestBindings.
+		"pentest": {
+			ts.setGoals(), ts.setConstraints(), ts.goalMet(), ts.recordFact(), ts.taskBriefTool(),
+			ts.listFacts(), ts.graphOverview(), ts.nodeDetail(), ts.listFindings(),
+			ts.addFinding(), ts.listAssets(), ts.insertAssets(), ts.listCompanies(),
+			ts.addCompanyScope(), ts.saveTaskCredential(), ts.listTaskCredentials(),
+			// coverage: the solo agent is its own planner, so it records what it
+			// examined and reads what is left instead of re-walking clean surfaces.
+			ts.recordCoverage(), ts.listUntestedAssets(), ts.addTaskScope(),
+		},
 	}
 }
 
