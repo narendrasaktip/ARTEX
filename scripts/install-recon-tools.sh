@@ -69,9 +69,13 @@ PEASS_VERSION="${PEASS_VERSION:-20261202-1c3baba4}"
 LINPEAS_SHA256_AMD64="${LINPEAS_SHA256_AMD64:-535708c51f49cecb488321b905313123ba3b841b4ed410122af2ae22385b9429}"
 LINPEAS_SHA256_ARM64="${LINPEAS_SHA256_ARM64:-ac9caba96e75289459e0a3aa4a63034b50fe1887ef30f8dc816a8d31420d446d}"
 WINPEAS_SHA256="${WINPEAS_SHA256:-8cbae3b0ac3e7a40ea9aa2cc5c8296af025c918788031104aa17f988a7f73e0b}"
+# build-essential + python3-dev: netexec depends on netifaces, which ships no
+# wheel for this interpreter, so pip compiles it. Builder stage only, so the
+# toolchain never reaches the runtime image.
 apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl git unzip dpkg zstd \
       python3-venv pipx default-jre-headless \
+      build-essential python3-dev \
     && rm -rf /var/lib/apt/lists/*
 set -eux; \
     case "${TARGETARCH:-amd64}" in \
