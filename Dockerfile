@@ -143,6 +143,7 @@ COPY --from=tools /opt/jadx /opt/jadx
 COPY --from=tools /opt/ysoserial /opt/ysoserial
 COPY --from=tools /opt/wordlists /opt/wordlists
 COPY --from=tools /opt/pytools /opt/pytools
+COPY --from=tools /opt/donpapi /opt/donpapi
 COPY --from=tools /opt/pipx /opt/pipx
 COPY --from=tools /opt/gopherus /opt/gopherus
 COPY --from=tools /opt/ssrfmap /opt/ssrfmap
@@ -192,6 +193,7 @@ RUN set -eux; \
     jadx --version >/dev/null; \
     java -jar /opt/ysoserial/ysoserial-all.jar 2>&1 | grep -q ysoserial; \
     /opt/pytools/bin/python -c 'import impacket, ldap3'; \
+    test -x /opt/donpapi/bin/donpapi; \
     templates="$(nuclei -tl -silent -duc | wc -l)"; \
     echo "nuclei templates visible at build time: $templates"; \
     test "$templates" -gt 10000

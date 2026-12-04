@@ -89,6 +89,7 @@ COPY --from=tools /opt/jadx /opt/jadx
 COPY --from=tools /opt/ysoserial /opt/ysoserial
 COPY --from=tools /opt/wordlists /opt/wordlists
 COPY --from=tools /opt/pytools /opt/pytools
+COPY --from=tools /opt/donpapi /opt/donpapi
 COPY --from=tools /opt/pipx /opt/pipx
 COPY --from=tools /opt/gopherus /opt/gopherus
 COPY --from=tools /opt/ssrfmap /opt/ssrfmap
@@ -156,6 +157,7 @@ RUN chmod 0755 /usr/local/bin/artex-exec-wrap; \
       command -v kerbrute >/dev/null; \
     fi; \
     python3 -c "import aiohttp"; \
+    test -x /opt/donpapi/bin/donpapi; \
     test -f /app/skills/api-recon/wordlists/api.txt; \
     test -s /usr/share/wordlists/rockyou.txt; \
     jadx --version >/dev/null; \

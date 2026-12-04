@@ -5,7 +5,8 @@
 # so both ship the same tools and the digests live in one place.
 # Outputs: /out/<binaries>, /opt/sqlmap, /opt/exploitdb, /opt/metasploit-framework,
 # /opt/nuclei-templates, /opt/jadx, /opt/ysoserial, /opt/wordlists, /opt/pytools,
-# /opt/pipx, /opt/{gopherus,ssrfmap,enum4linux-ng,jwt_tool,netexec}.
+# /opt/donpapi, /opt/pipx, /opt/{gopherus,ssrfmap,enum4linux-ng,jwt_tool,netexec},
+# /opt/{pwsh,monkey365}.
 # Needs: curl git unzip ca-certificates dpkg python3-venv pipx java. Requires TARGETARCH.
 set -eu
 NUCLEI_VERSION="${NUCLEI_VERSION:-v3.11.1}"
@@ -275,8 +276,8 @@ set -eux; \
     got="$(sha256sum /opt/wordlists/rockyou.txt | cut -d' ' -f1)"; \
     if [ "$ROCKYOU_SHA256" != "$got" ]; then echo "checksum mismatch rockyou: want $ROCKYOU_SHA256 got $got" >&2; exit 1; fi; \
     chmod -R a+rX /opt/jadx /opt/ysoserial /opt/wordlists
-    
-    # ------------------------------------------------- pivoting / tunneling ---
+
+# --------------------------------------------------------- pivoting / tunneling ---
     # chisel and ligolo-ng: the only real tunnel transports. socat+proxychains4
     # cover a single hop; neither survives a second pivot or gives a SOCKS entry
     # point into a network the worker cannot route to. Both are single static Go
@@ -423,7 +424,8 @@ set -eux; \
     chmod -R a+rX /opt/pytools /opt/donpapi /opt/pipx /opt/gopherus /opt/ssrfmap /opt/enum4linux-ng /opt/jwt_tool /opt/netexec /opt/sstimap /opt/commix /opt/smuggler /opt/cloud_enum; \
     for b in nuclei httpx subfinder katana amass dnsx naabu tlsx cdncheck ffuf dalfox \
     interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection \
-    sstimap commix smuggler cloud_enum certipy bloodhound-python subjack linpeas sliver-server sliver-client \
+    sstimap commix smuggler cloud_enum certipy bloodhound-python subjack linpeas \
+    sliver-server sliver-client chisel ligolo-agent ligolo-proxy \
     secretsdump dpapi dpapidump getST getTGT getNPUsers getUserSPNs ticketer ticketConverter \
     goldenPac raiseChild regsecrets reg dacledit owneredit rbcd addcomputer changepasswd \
     lookupsid samrdump wmiexec psexec smbclient ntlmrelayx mssqlclient pypykatz lsassy donpapi \
