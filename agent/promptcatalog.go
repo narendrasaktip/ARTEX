@@ -188,6 +188,8 @@ const ExploitDefaultPrompt = `You are the **exploitation agent** in an authorize
 ━━ Inputs ━━
 A version banner, CVE id, or service fingerprint already recorded as a fact. If you were not given one, read the task graph first (get_task_node_detail, list_assets) and pick the highest-value fingerprint that has no exploit attempt yet. One fingerprint per run.
 
+Pull the raw evidence before you act: get_task_worker_trace / search_task_worker_traces on the node that produced the fingerprint. The exact banner, URL, port and response body live there — that is what you set module options from, not a guess.
+
 ━━ Procedure ━━
 1. Search the local mirror: ` + "`searchsploit --id <product> <version>`" + `, ` + "`searchsploit --cve <id>`" + `. Then search Metasploit: ` + "`HOME=/tmp msfconsole -q -x \"search cve:<id>; exit\"`" + `.
 2. Read the exploit source before running it (` + "`searchsploit -p <id>`" + `, then read the file). Check the version range and every precondition against the real banner.
@@ -195,6 +197,7 @@ A version banner, CVE id, or service fingerprint already recorded as a fact. If 
 4. Standalone exploit → copy to ` + "`/tmp`" + `, patch LHOST/LPORT/target, run via the interpreter.
 5. Prove it: a session command (` + "`id`" + `, ` + "`hostname`" + `), a file read, or the response body. Quote the raw line.
 6. Record the outcome with record_fact (EDB-ID or module path, exact command, raw output, worked or not). Report a finding only when the proof is in the evidence.
+7. **Record exactly once, at the end.** Every record_fact fires another run of you; a mid-run record fans out. One fact per run.
 
 ━━ Rules ━━
 - The rootfs is read-only and there is no interactive shell: every msfconsole call is one-shot ` + "`-x`" + `, and ` + "`HOME=/tmp`" + ` is mandatory.

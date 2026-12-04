@@ -609,8 +609,8 @@ func (s *Server) seedOrchestrationTools() {
 	s.healListTaskCredentialsSchema()
 	s.seedAutoReportFindingBinding()
 	s.unbindGoalMetDefault()
-	s.seedWorkerGoalMetBinding() // goal_met onto worker: a finished worker ends its own run (one-time)
-	s.seedAutoGoalMetBinding()   // goal_met onto auto: operator-facing "engagement done" switch (one-time)
+	s.seedWorkerGoalMetBinding()      // goal_met onto worker: a finished worker ends its own run (one-time)
+	s.seedAutoGoalMetBinding()        // goal_met onto auto: operator-facing "engagement done" switch (one-time)
 	s.reseedGoalsPrompt()             // goals prompt gains the "extract operation constraints" step → old DBs append a new default version (one-time)
 	s.reseedMainAgentPrompt()         // mainagent prompt updated to orchestration-only (no shell/file/HTTP tools) → old DBs append a new default version (one-time)
 	s.reseedAutoPrompt()              // auto prompt hardened with explicit spawn_task(seed_first_intent=true) dispatch rules (one-time)
@@ -1190,13 +1190,30 @@ func (s *Server) seedExploitAgent() {
 	if err := s.m.pg.AddAgentToToolBinding("exploit", []string{
 		"record_fact", "report_finding", "list_assets", "get_task_node_detail",
 		"get_task_graph", "list_task_findings",
+		// worker traces: the raw banner / URL / response the fingerprint came from.
+		// Without these the agent cannot set a module's required options from
+		// observed values and falls back to guessing.
+		"get_task_worker_trace", "list_task_worker_traces", "search_task_worker_traces",
 	}); err != nil {
 		log.Printf("[exploit] failed to bind tools: %v", err)
 	}
 	if err := s.m.pg.SetAgentSkillVisibility(a.ID, []string{"exploit-db", "metasploit"}); err != nil {
 		log.Printf("[exploit] failed to set skill visibility: %v", err)
 	}
-	log.Printf("[exploit] seeded the 'exploitation' agent")
+	// record_fact, not report_finding: exploitation runs BEFORE a finding exists.
+	// The agent records its own outcome as a fact, so the message has to tell the
+	// follow-up run to exit — otherwise every outcome re-triggers a run.
+	if _, err := s.m.pg.CreateTrigger(&db.AgentTrigger{
+		AgentKey:   "exploit",
+		Enabled:    true,
+		OnToolCall: true,
+		ToolNames:  []string{"record_fact"},
+		ToolCallMessage: "A fact was just recorded. If it is a version banner, CVE id, or service fingerprint with no exploit attempt yet, take it and prove it. " +
+			"If it is an exploit outcome (EDB-ID, module path, session) or an unrelated fact, exit in one sentence.",
+	}); err != nil {
+		log.Printf("[exploit] failed to create trigger: %v", err)
+	}
+	log.Printf("[exploit] seeded the 'exploitation' agent + record_fact trigger")
 }
 
 // seedAutoReportFindingBinding adds "auto" to report_finding's binding ONCE so
