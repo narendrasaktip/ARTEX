@@ -60,7 +60,9 @@ func builtinToolsByAgent() map[string][]actool.CoreTool {
 		// other domain tools can be checked on demand in the UI.
 		// New databases are seeded from here; old databases are migrated by seedAutoDefaultBindings
 		// and seedAutoGoalConstraintBindings.
-		"auto": {ts.addFinding(), ts.insertAssets(), ts.addCompanyScope(), ts.listAssets(), ts.listCompanies(), ts.setGoals(), ts.setConstraints()},
+		// goal_met: auto runs task-less (nil store), so the tool accepts the claim
+		// without a goal check there — it is the operator-facing "we are done" switch.
+		"auto": {ts.addFinding(), ts.insertAssets(), ts.addCompanyScope(), ts.listAssets(), ts.listCompanies(), ts.setGoals(), ts.setConstraints(), ts.goalMet()},
 		// pentest (solo pentest agent) binds by default: list assets / insert assets /
 		// report finding / list findings / list companies.
 		// New databases are seeded from here; old databases are migrated by seedPentestDefaultBindings.
@@ -71,16 +73,16 @@ func builtinToolsByAgent() map[string][]actool.CoreTool {
 // defaultUnbound: these system tools still enter the catalog (visible in the web
 // UI, manually checkable per agent), but are [bound to no agent] by default —
 // ToolResolve drops tools with empty bindings for all agents; they need explicit
-// opt-in. They still stay in some agent's base tool set (e.g. goal_met in
-// PlannerTools): first so the seed can construct them to obtain desc/schema, second
-// so that after the user manually binds them back, ToolResolve can keep them at
-// runtime because the base set has them.
+// opt-in. They still stay in some agent's base tool set: first so the seed can
+// construct them to obtain desc/schema, second so that after the user manually
+// binds them back, ToolResolve can keep them at runtime because the base set has
+// them.
 //
-// goal_met: bypasses per-goal prove_goal and directly declares [the whole task
-// complete] from the global level — heavyweight with misjudgment risk, and
-// redundant with "prove_goal marks the last goal → automatic completion", so it is
-// given to no agent by default; bind it manually when needed.
-var defaultUnbound = map[string]bool{"goal_met": true}
+// goal_met used to live here (planner-only, "redundant with prove_goal"). It is now
+// bound to worker too: a worker that has finished its intent can end its own run
+// instead of burning turns until the budget cap. The tool refuses while any goal is
+// still open, so the misjudgment risk stays bounded.
+var defaultUnbound = map[string]bool{}
 
 // BuiltinToolSeeds dedupes and merges each agent's built-in tool set into the seed
 // list: tools with the same name (e.g. list_assets, which several agents have)

@@ -35,6 +35,9 @@ CDNCHECK_SHA256_ARM64="${CDNCHECK_SHA256_ARM64:-0160e28ddd88ae631485fbb4790fbbc0
 DALFOX_VERSION="${DALFOX_VERSION:-v3.2.4}"
 DALFOX_SHA256_AMD64="${DALFOX_SHA256_AMD64:-c11cfd2f8261973f0a2a2a1eba5a147ce77712a29acfa6343f9847fb8bb7eca2}"
 DALFOX_SHA256_ARM64="${DALFOX_SHA256_ARM64:-fd56b0b7da2d06868cd73b504f41d21314629feffcd5bdc97718db1c9dd2fa70}"
+AMASS_VERSION="${AMASS_VERSION:-v5.1.3}"
+AMASS_SHA256_AMD64="${AMASS_SHA256_AMD64:-4c12b725e4ce4981ece93a5e1566bd7391be1f349468856a79d31a43012ae201}"
+AMASS_SHA256_ARM64="${AMASS_SHA256_ARM64:-02316f4e5703420cd86890c3c61f6d56ed10277d2bfea076d4e5cfd1a6b6099a}"
 SQLMAP_VERSION="${SQLMAP_VERSION:-1.9.9}"
 SQLMAP_COMMIT="${SQLMAP_COMMIT:-cceda39208b5aad478de2c3f731df4239d9881f6}"
 apt-get update && apt-get install -y --no-install-recommends \
@@ -47,13 +50,15 @@ set -eux; \
              SUBFINDER_SUM="$SUBFINDER_SHA256_AMD64"; KATANA_SUM="$KATANA_SHA256_AMD64"; \
              FFUF_SUM="$FFUF_SHA256_AMD64"; DALFOX_SUM="$DALFOX_SHA256_AMD64"; \
              DNSX_SUM="$DNSX_SHA256_AMD64"; NAABU_SUM="$NAABU_SHA256_AMD64"; \
-             TLSX_SUM="$TLSX_SHA256_AMD64"; CDNCHECK_SUM="$CDNCHECK_SHA256_AMD64" ;; \
+             TLSX_SUM="$TLSX_SHA256_AMD64"; CDNCHECK_SUM="$CDNCHECK_SHA256_AMD64"; \
+             AMASS_SUM="$AMASS_SHA256_AMD64" ;; \
       arm64) PD_ARCH=arm64; FFUF_ARCH=arm64; DALFOX_ARCH=aarch64; \
              NUCLEI_SUM="$NUCLEI_SHA256_ARM64"; HTTPX_SUM="$HTTPX_SHA256_ARM64"; \
              SUBFINDER_SUM="$SUBFINDER_SHA256_ARM64"; KATANA_SUM="$KATANA_SHA256_ARM64"; \
              FFUF_SUM="$FFUF_SHA256_ARM64"; DALFOX_SUM="$DALFOX_SHA256_ARM64"; \
              DNSX_SUM="$DNSX_SHA256_ARM64"; NAABU_SUM="$NAABU_SHA256_ARM64"; \
-             TLSX_SUM="$TLSX_SHA256_ARM64"; CDNCHECK_SUM="$CDNCHECK_SHA256_ARM64" ;; \
+             TLSX_SUM="$TLSX_SHA256_ARM64"; CDNCHECK_SUM="$CDNCHECK_SHA256_ARM64"; \
+             AMASS_SUM="$AMASS_SHA256_ARM64" ;; \
       *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     mkdir -p /out; \
@@ -76,6 +81,8 @@ set -eux; \
       "subfinder_${SUBFINDER_VERSION#v}_linux_${PD_ARCH}.zip" "$SUBFINDER_SUM" subfinder; \
     fetch "$gh/projectdiscovery/katana/releases/download/$KATANA_VERSION" \
       "katana_${KATANA_VERSION#v}_linux_${PD_ARCH}.zip" "$KATANA_SUM" katana; \
+    fetch "$gh/owasp-amass/amass/releases/download/$AMASS_VERSION" \
+      "amass_linux_${PD_ARCH}.tar.gz" "$AMASS_SUM" amass; \
     fetch "$gh/projectdiscovery/dnsx/releases/download/$DNSX_VERSION" \
       "dnsx_${DNSX_VERSION#v}_linux_${PD_ARCH}.zip" "$DNSX_SUM" dnsx; \
     fetch "$gh/projectdiscovery/naabu/releases/download/$NAABU_VERSION" \

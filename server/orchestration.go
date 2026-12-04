@@ -609,6 +609,8 @@ func (s *Server) seedOrchestrationTools() {
 	s.healListTaskCredentialsSchema()
 	s.seedAutoReportFindingBinding()
 	s.unbindGoalMetDefault()
+	s.seedWorkerGoalMetBinding() // goal_met onto worker: a finished worker ends its own run (one-time)
+	s.seedAutoGoalMetBinding()   // goal_met onto auto: operator-facing "engagement done" switch (one-time)
 	s.reseedGoalsPrompt()             // goals prompt gains the "extract operation constraints" step → old DBs append a new default version (one-time)
 	s.reseedMainAgentPrompt()         // mainagent prompt updated to orchestration-only (no shell/file/HTTP tools) → old DBs append a new default version (one-time)
 	s.reseedAutoPrompt()              // auto prompt hardened with explicit spawn_task(seed_first_intent=true) dispatch rules (one-time)
@@ -616,6 +618,8 @@ func (s *Server) seedOrchestrationTools() {
 	s.reseedWorkerPrompt()            // worker prompt: adds the evidence bar for negative conclusions (one-time)
 	s.reseedWorkerPromptToolGotchas() // worker prompt: tool gotchas (dalfox flags, WebFetch vs .js, grep exit 1, DSL, spill, pip) + no-sleep lease rule (one-time)
 	s.seedReporterAgent()             // seeds the "report writer" agent + tool bindings + finding trigger (one-time)
+	s.seedTriageAgent()               // seeds the "finding triage" agent: real/duplicate/noise verdict + severity (one-time)
+	s.seedScopeHygieneAgent()         // seeds the "scope hygiene" agent: prunes out-of-scope assets on insert (one-time)
 	s.upgradeReporterTriggerMessage() // backfill migration for old DBs: makes the reporter send evidence_version back (one-time)
 	s.seedFindingTrafficTools()       // adds optional evidence params and read-only evidence tools, preserving user config
 	s.seedFindingWorkflowTools()
@@ -755,6 +759,38 @@ func (s *Server) unbindGoalMetDefault() {
 	}
 	if err := s.m.pg.RemoveAgentFromTool("planner", "goal_met"); err != nil {
 		log.Printf("[tools] failed to unbind goal_met from planner: %v", err)
+		return
+	}
+	_ = s.m.pg.SetSetting(flag, "true")
+}
+
+// seedWorkerGoalMetBinding binds goal_met onto "worker" ONCE (settings flag guard).
+// A worker that has finished its intent can then end its own run instead of burning
+// turns until the cap. The tool refuses while any goal is still open, so the
+// misjudgment risk that kept it unbound stays bounded. Fresh DBs already get it via
+// WorkerTools(); this only backfills old DBs without overriding a user unbind.
+func (s *Server) seedWorkerGoalMetBinding() {
+	const flag = "worker_goal_met_binding_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	if err := s.m.pg.AddAgentToToolBinding("worker", []string{"goal_met"}); err != nil {
+		log.Printf("[worker] goal_met default binding failed: %v", err)
+		return
+	}
+	_ = s.m.pg.SetSetting(flag, "true")
+}
+
+// seedAutoGoalMetBinding binds goal_met onto "auto" ONCE. auto runs task-less, so the
+// tool accepts the claim without a goal check there — it is the operator-facing
+// "this engagement is done" switch. Fresh DBs already get it via builtinToolsByAgent().
+func (s *Server) seedAutoGoalMetBinding() {
+	const flag = "auto_goal_met_binding_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	if err := s.m.pg.AddAgentToToolBinding("auto", []string{"goal_met"}); err != nil {
+		log.Printf("[auto] goal_met default binding failed: %v", err)
 		return
 	}
 	_ = s.m.pg.SetSetting(flag, "true")
@@ -1030,6 +1066,96 @@ func (s *Server) seedReporterAgent() {
 		log.Printf("[reporter] failed to create trigger: %v", err)
 	}
 	log.Printf("[reporter] seeded the 'report writer' agent + finding trigger")
+}
+
+// seedTriageAgent presets a "triage" custom agent (builtin=false, editable/deletable):
+// it fires on the same report_finding trigger as the reporter but runs first in spirit —
+// it decides real / duplicate / noise and sets severity from measured impact, so the
+// reporter writes against a verdict instead of guessing. One-time (settings flag guard).
+func (s *Server) seedTriageAgent() {
+	const flag = "triage_agent_seed_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	defer func() { _ = s.m.pg.SetSetting(flag, "true") }() // attempt only once regardless of outcome
+
+	if exist, _ := s.m.pg.GetAgentByKey("triage"); exist != nil {
+		return // key already taken (user created it) — do not overwrite
+	}
+	a, err := s.m.pg.CreateAgent("triage", "Finding triage",
+		"Verdicts a freshly registered finding: real, duplicate, or noise, with severity from measured impact. Fires on report_finding, before the report is written.")
+	if err != nil {
+		log.Printf("[triage] failed to create agent: %v", err)
+		return
+	}
+	if err := s.m.pg.SeedPromptIfEmpty(a.ID, agent.TriageDefaultPrompt); err != nil {
+		log.Printf("[triage] seed prompt failed: %v", err)
+	}
+	// parallel + none: one verdict per finding, several findings concurrently.
+	if err := s.m.pg.SetAgentTriggerBehavior("triage", "parallel", "none", 5); err != nil {
+		log.Printf("[triage] failed to set trigger run policy: %v", err)
+	}
+	if err := s.m.pg.AddAgentToToolBinding("triage", []string{
+		"update_finding_report", "list_task_findings", "get_task_node_detail",
+		"get_task_worker_trace", "list_task_worker_traces", "search_task_worker_traces",
+		"get_task_graph",
+	}); err != nil {
+		log.Printf("[triage] failed to bind tools: %v", err)
+	}
+	if _, err := s.m.pg.CreateTrigger(&db.AgentTrigger{
+		AgentKey:        "triage",
+		Enabled:         true,
+		OnToolCall:      true,
+		ToolNames:       []string{"report_finding"},
+		ToolCallMessage: reporterToolCallMessage,
+	}); err != nil {
+		log.Printf("[triage] failed to create trigger: %v", err)
+	}
+	log.Printf("[triage] seeded the 'finding triage' agent + finding trigger")
+}
+
+// seedScopeHygieneAgent presets a "scope-hygiene" custom agent (builtin=false,
+// editable/deletable): it fires when insert_assets runs and prunes out-of-scope hosts
+// from the asset graph, so workers stop burning turns on third-party infrastructure.
+// One-time (settings flag guard).
+func (s *Server) seedScopeHygieneAgent() {
+	const flag = "scope_hygiene_agent_seed_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	defer func() { _ = s.m.pg.SetSetting(flag, "true") }() // attempt only once regardless of outcome
+
+	if exist, _ := s.m.pg.GetAgentByKey("scope-hygiene"); exist != nil {
+		return // key already taken (user created it) — do not overwrite
+	}
+	a, err := s.m.pg.CreateAgent("scope-hygiene", "Scope hygiene",
+		"Keeps the asset graph inside the authorized company scope: removes out-of-scope hosts, flags ambiguous ones. Fires on insert_assets.")
+	if err != nil {
+		log.Printf("[scope-hygiene] failed to create agent: %v", err)
+		return
+	}
+	if err := s.m.pg.SeedPromptIfEmpty(a.ID, agent.ScopeHygieneDefaultPrompt); err != nil {
+		log.Printf("[scope-hygiene] seed prompt failed: %v", err)
+	}
+	// serial + all: one pass over the graph after a batch of inserts, not one per asset.
+	if err := s.m.pg.SetAgentTriggerBehavior("scope-hygiene", "serial", "all", 1); err != nil {
+		log.Printf("[scope-hygiene] failed to set trigger run policy: %v", err)
+	}
+	if err := s.m.pg.AddAgentToToolBinding("scope-hygiene", []string{
+		"list_assets", "list_companies", "delete_assets_by_host",
+	}); err != nil {
+		log.Printf("[scope-hygiene] failed to bind tools: %v", err)
+	}
+	if _, err := s.m.pg.CreateTrigger(&db.AgentTrigger{
+		AgentKey:        "scope-hygiene",
+		Enabled:         true,
+		OnToolCall:      true,
+		ToolNames:       []string{"insert_assets"},
+		ToolCallMessage: "Assets were just inserted into this task. Check them against the company scope and prune the out-of-scope ones.",
+	}); err != nil {
+		log.Printf("[scope-hygiene] failed to create trigger: %v", err)
+	}
+	log.Printf("[scope-hygiene] seeded the 'scope hygiene' agent + insert_assets trigger")
 }
 
 // seedAutoReportFindingBinding adds "auto" to report_finding's binding ONCE so

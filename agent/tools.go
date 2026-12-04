@@ -251,6 +251,9 @@ type WriteCounts struct {
 	Facts    int
 	Assets   int
 	Findings int
+	// GoalMet carries ToolSet.GoalMet out of a run so the caller can end the task
+	// instead of only ending the run. Not a write: Total()/String() ignore it.
+	GoalMet bool
 }
 
 // Total is every node persisted this run, regardless of kind — the
@@ -1763,6 +1766,14 @@ func (t *ToolSet) goalMet() actool.CoreTool {
 				if gerr := missingDiscoveryCoverageErrorForClaim(t.ts, a.Reason); gerr != nil {
 					return actool.Errorf(gerr.Error()), nil
 				}
+			}
+			// t.ts is nil for the task-less ToolSet that ToolResolve injects into
+			// "auto" (buildDomainReg passes NewToolSet(nil,"")). Without goals to read
+			// there is nothing to refuse on, so accept the claim.
+			if t.ts == nil {
+				t.GoalMet = true
+				t.Reason = a.Reason
+				return actool.Text("acknowledged: goal marked met"), nil
 			}
 			goals, err := t.ts.ListByKind(db.KindGoal, 1000)
 			if err != nil {

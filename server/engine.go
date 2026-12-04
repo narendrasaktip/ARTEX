@@ -1746,6 +1746,15 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	switch {
 	case err != nil:
 		state = "blocked"
+	case wrote.GoalMet:
+		// The worker called goal_met: the whole task is complete, not just this intent.
+		// Persist it here (the planner may never run again) and let the worker loop's
+		// terminal gate stop claiming new intents.
+		state = "done"
+		if serr := e.m.SetTaskStatus(t.ID, "done"); serr != nil {
+			log.Printf("[worker %s] task %s failed to persist goal_met completion: %v", name, t.ID, serr)
+		}
+		log.Printf("[worker %s] intent %d called goal_met, task marked done", name, intent.ID)
 	case reason == harness.ReasonMaxTurns:
 		state = "exhausted"
 		log.Printf("[worker %s] intent %d hit the turn cap (exhausted), wrote back %s", name, intent.ID, wrote)
