@@ -81,6 +81,11 @@ MIMIKATZ_SHA256="${MIMIKATZ_SHA256:-7accd179e8a6b2fc907e7e8d087c52a7f48084852724
 PYPYKATZ_VERSION="${PYPYKATZ_VERSION:-0.6.13}"
 LSASSY_VERSION="${LSASSY_VERSION:-3.1.16}"
 DONPAPI_VERSION="${DONPAPI_VERSION:-2.0.1}"
+# impacket pinned: donpapi 2.0.1 caps impacket<0.12.0, and 0.11.0 ships a
+# smaller console-script set (no dpapidump/dacledit/owneredit/regsecrets/
+# GetLAPSPassword), so an unpinned resolve silently drops tools the
+# credential-dumping skill names. donpapi gets its own venv below.
+IMPACKET_VERSION="${IMPACKET_VERSION:-0.13.1}"
 # pwsh + Monkey365: Monkey365 is a PowerShell module that reads M365/Entra/Azure
 # configuration over the Graph and ARM APIs. packages.microsoft.com publishes no
 # arm64 powershell package, so the GitHub tarball is the only both-arch path.
@@ -361,8 +366,8 @@ fi
 set -eux; \
     python3 -m venv /opt/pytools; \
     /opt/pytools/bin/pip install --no-cache-dir -q \
-    requests pycryptodomex ldap3 pyyaml dnspython pysocks impacket \
-    "pypykatz==$PYPYKATZ_VERSION" "lsassy==$LSASSY_VERSION" "donpapi==$DONPAPI_VERSION"; \
+    requests pycryptodomex ldap3 pyyaml dnspython pysocks "impacket==$IMPACKET_VERSION" \
+    "pypykatz==$PYPYKATZ_VERSION" "lsassy==$LSASSY_VERSION"; \
     # impacket ships its console scripts as .data/scripts/*.py, which pip drops in
     # the venv bin. Wrap every one out to /out by bare name. Generic loop, not a
     # hardcoded list: impacket adds scripts between releases and a fixed list
@@ -371,13 +376,20 @@ set -eux; \
       s="$(basename "$f" .py)"; \
       printf '#!/bin/sh\nexec /opt/pytools/bin/python /opt/pytools/bin/%s.py "$@"\n' "$s" > "/out/$s"; \
     done; \
-    # Same for the three creds parsers: their console scripts land in the venv bin.
-    for s in pypykatz lsassy donpapi; do \
+    # Same for the two creds parsers: their console scripts land in the venv bin.
+    for s in pypykatz lsassy; do \
       [ -x "/opt/pytools/bin/$s" ] || { echo "$s console script missing" >&2; exit 1; }; \
       printf '#!/bin/sh\nexec /opt/pytools/bin/%s "$@"\n' "$s" > "/out/$s"; \
     done; \
     for f in /opt/pytools/bin/*.py; do chmod 0755 "/out/$(basename "$f" .py)"; done; \
-    chmod 0755 /out/pypykatz /out/lsassy /out/donpapi; \
+    chmod 0755 /out/pypykatz /out/lsassy; \
+    # donpapi gets its own venv: it caps impacket<0.12.0, which would drag the
+    # shared venv back to 0.11.0 and drop the newer impacket scripts.
+    python3 -m venv /opt/donpapi; \
+    /opt/donpapi/bin/pip install --no-cache-dir -q "donpapi==$DONPAPI_VERSION"; \
+    [ -x /opt/donpapi/bin/donpapi ] || { echo "donpapi console script missing" >&2; exit 1; }; \
+    printf '#!/bin/sh\nexec /opt/donpapi/bin/donpapi "$@"\n' > /out/donpapi; \
+    chmod 0755 /out/donpapi; \
     gitpin https://github.com/tarunkant/Gopherus "$GOPHERUS_COMMIT" /opt/gopherus; \
     gitpin https://github.com/swisskyrepo/SSRFmap "$SSRFMAP_COMMIT" /opt/ssrfmap; \
     gitpin https://github.com/cddmp/enum4linux-ng "$ENUM4LINUX_NG_COMMIT" /opt/enum4linux-ng; \
@@ -408,7 +420,7 @@ set -eux; \
     # for the collector. Both are pipx console scripts, pinned by version.
     PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/out pipx install --pip-args='--no-cache-dir' "certipy-ad==$CERTIPY_VERSION"; \
     PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/out pipx install --pip-args='--no-cache-dir' "bloodhound==$BLOODHOUND_VERSION"; \
-    chmod -R a+rX /opt/pytools /opt/pipx /opt/gopherus /opt/ssrfmap /opt/enum4linux-ng /opt/jwt_tool /opt/netexec /opt/sstimap /opt/commix /opt/smuggler /opt/cloud_enum; \
+    chmod -R a+rX /opt/pytools /opt/donpapi /opt/pipx /opt/gopherus /opt/ssrfmap /opt/enum4linux-ng /opt/jwt_tool /opt/netexec /opt/sstimap /opt/commix /opt/smuggler /opt/cloud_enum; \
     for b in nuclei httpx subfinder katana amass dnsx naabu tlsx cdncheck ffuf dalfox \
     interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection \
     sstimap commix smuggler cloud_enum certipy bloodhound-python subjack linpeas sliver-server sliver-client \
