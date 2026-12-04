@@ -94,7 +94,7 @@ RUN chmod 0755 /usr/local/bin/artex-exec-wrap; \
     test "$(nuclei -tl -silent -duc | wc -l)" -gt 10000; \
     for b in curl nmap nuclei httpx subfinder katana ffuf dalfox sqlmap whatweb wapiti fierce \
     wafw00f hydra john socat masscan dirb proxychains4 sshpass gobuster \
-    wfuzz sslscan testssl dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun python3 jq node npm playwright; do \
+    wfuzz sslscan testssl dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun python3 jq node npm playwright searchsploit; do \
     command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }; done; \
     # metasploit is amd64-only; HOME must be writable for its config root.
     if [ "$(dpkg --print-architecture)" = amd64 ]; then \

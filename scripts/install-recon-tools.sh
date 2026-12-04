@@ -110,7 +110,6 @@ set -eux; \
     git -C /opt/exploitdb fetch -q --depth 1 origin "$EXPLOITDB_COMMIT"; \
     git -C /opt/exploitdb checkout -q FETCH_HEAD; \
     rm -rf /opt/exploitdb/.git; \
-    ln -s /opt/exploitdb/searchsploit /out/searchsploit; \
     [ -x /opt/exploitdb/searchsploit ] || { echo "searchsploit missing" >&2; exit 1; }
 
 # ------------------------------------------------------- metasploit bundle ---
@@ -128,8 +127,10 @@ if [ "${TARGETARCH:-amd64}" = amd64 ]; then
     mv /tmp/msf/opt/metasploit-framework /opt/metasploit-framework; \
     rm -rf "/tmp/$asset" /tmp/msf; \
     for b in msfconsole msfvenom; do \
-      ln -s "/opt/metasploit-framework/bin/$b" "/out/$b"; \
-      [ -x "/opt/metasploit-framework/bin/$b" ] || { echo "$b missing" >&2; exit 1; }; done
+    [ -x "/opt/metasploit-framework/bin/$b" ] || { echo "$b missing" >&2; exit 1; }; done
+else
+  # Empty dir so the downstream COPY --from=tools never fails on arm64.
+  mkdir -p /opt/metasploit-framework
 fi
 
 # -------------------------------------------------------- nuclei templates ---
