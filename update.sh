@@ -124,7 +124,9 @@ ensure_build_space(){
   [ -n "$avail_kb" ] || return 0
   if [ "$avail_kb" -lt "$need_kb" ]; then
     info "only $((avail_kb/1024)) MiB free on $root; reclaiming build cache, dangling layers and stopped containers..."
-    docker builder prune -f >/dev/null 2>&1 || true
+    # -a, not -f: a failed build leaves its layers as *in-use* cache entries,
+    # which a plain prune keeps. Costs a cold rebuild, only runs when low.
+    docker builder prune -af >/dev/null 2>&1 || true
     # dangling only: untagged leftovers from failed builds. Tagged images stay,
     # they may be the running ones.
     docker image prune -f >/dev/null 2>&1 || true
