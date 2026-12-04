@@ -135,6 +135,25 @@ COPY --from=tools /opt/exploitdb /opt/exploitdb
 COPY --from=tools /opt/nuclei-templates /opt/nuclei-templates
 # metasploit bundle is amd64-only; the tools stage skips it on arm64.
 COPY --from=tools /opt/metasploit-framework /opt/metasploit-framework
+# Skill-named tooling. Each dir is created by the tools stage on every arch
+# (empty where the publisher has no arm64 build), so these COPYs never fail.
+# The /out wrappers exec /opt/pytools/bin/python /opt/<tool>/<tool>.py, so the
+# trees must exist here too, not only in the worker image.
+COPY --from=tools /opt/jadx /opt/jadx
+COPY --from=tools /opt/ysoserial /opt/ysoserial
+COPY --from=tools /opt/wordlists /opt/wordlists
+COPY --from=tools /opt/pytools /opt/pytools
+COPY --from=tools /opt/pipx /opt/pipx
+COPY --from=tools /opt/gopherus /opt/gopherus
+COPY --from=tools /opt/ssrfmap /opt/ssrfmap
+COPY --from=tools /opt/enum4linux-ng /opt/enum4linux-ng
+COPY --from=tools /opt/jwt_tool /opt/jwt_tool
+COPY --from=tools /opt/netexec /opt/netexec
+COPY --from=tools /opt/kerbrute /opt/kerbrute
+COPY --from=tools /opt/sstimap /opt/sstimap
+COPY --from=tools /opt/commix /opt/commix
+COPY --from=tools /opt/smuggler /opt/smuggler
+COPY --from=tools /opt/cloud_enum /opt/cloud_enum
 # Read by nuclei in preference to $HOME/nuclei-templates, so root and the executor
 # resolve the same set. The directory stays root-owned and world-readable; scans
 # never need to write to it. The second variable keeps the set frozen: without it a
