@@ -327,15 +327,27 @@ ON CONFLICT (agent_id, var_name) DO UPDATE
 	}
 	// Default-on web_search for every agent whose job needs outside knowledge
 	// (CVE/EDB lookups, vendor docs, changelogs, patch diffs, OSINT) — ONCE,
-	// respects a later user toggle-off. Still gated at runtime by the global
-	// web-search master switch + backend key (server.webSearchFor), so this is
-	// safe on a box with no backend configured. goals (one-shot decomposer)
-	// stays off: it only splits an engagement into intents.
+	// respects a later user toggle-off. goals (one-shot decomposer) stays off:
+	// it only splits an engagement into intents.
 	if v, _, _ := d.GetSetting("web_search_default_v1"); v != "true" {
 		if _, err := d.Exec(`UPDATE agents SET web_search=true WHERE key IN ('planner','worker','mainagent','auto','pentest','reporter','triage','scope_hygiene','exploit','retester')`); err != nil {
 			return fmt.Errorf("seed web_search defaults: %w", err)
 		}
 		_ = d.SetSetting("web_search_default_v1", "true")
+	}
+	// The per-agent flags above are inert without the global master switch, and
+	// the agent editor disables the per-agent checkbox while it is off — so a
+	// fresh box has internet access nowhere. Turn the master switch on ONCE with
+	// the keyless default backend (ddgs). A box with no egress just fails the
+	// search call; the agent carries on. Respects a later toggle-off.
+	if v, _, _ := d.GetSetting("web_search_master_default_v1"); v != "true" {
+		if _, err := d.Exec(`INSERT INTO settings(key,value) VALUES ('web_search_enabled','true') ON CONFLICT(key) DO NOTHING`); err != nil {
+			return fmt.Errorf("seed web_search master switch: %w", err)
+		}
+		if _, err := d.Exec(`INSERT INTO settings(key,value) VALUES ('web_search_backend','ddgs') ON CONFLICT(key) DO NOTHING`); err != nil {
+			return fmt.Errorf("seed web_search backend: %w", err)
+		}
+		_ = d.SetSetting("web_search_master_default_v1", "true")
 	}
 	// Seed the built-in browser (Playwright) MCP once — DISABLED by default (the
 	// user enables it when needed), no proxy by default. The traffic-capture

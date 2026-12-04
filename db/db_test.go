@@ -117,6 +117,30 @@ WHERE a.key = 'planner'`).Scan(&plannerVars); err != nil {
 		t.Fatalf("want at least %d planner vars, got %d", wantPlannerVars, plannerVars)
 	}
 
+	// web search must be usable out of the box: the per-agent flags are inert
+	// without the global master switch, and the agent editor disables the
+	// per-agent checkbox while it is off.
+	var wsOn, wsBackend string
+	if err := d.QueryRow(`SELECT value FROM settings WHERE key='web_search_enabled'`).Scan(&wsOn); err != nil {
+		t.Fatalf("web_search_enabled not seeded: %v", err)
+	}
+	if wsOn != "true" {
+		t.Fatalf("want web_search_enabled=true, got %q", wsOn)
+	}
+	if err := d.QueryRow(`SELECT value FROM settings WHERE key='web_search_backend'`).Scan(&wsBackend); err != nil {
+		t.Fatalf("web_search_backend not seeded: %v", err)
+	}
+	if wsBackend != "ddgs" {
+		t.Fatalf("want keyless default backend ddgs, got %q", wsBackend)
+	}
+	var wsAgents int
+	if err := d.QueryRow(`SELECT count(*) FROM agents WHERE web_search`).Scan(&wsAgents); err != nil {
+		t.Fatal(err)
+	}
+	if wsAgents == 0 {
+		t.Fatal("no agent has web_search enabled")
+	}
+
 	// re-open must be idempotent (no duplicate agents)
 	d2, err := Open(testDSN(t))
 	if err != nil {
