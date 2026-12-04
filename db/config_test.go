@@ -183,6 +183,17 @@ func TestConfigStores(t *testing.T) {
 	if len(vm2) != 0 {
 		t.Fatalf("after toggle off: %+v", vm2)
 	}
+	// The row must survive as enabled=false, not be deleted: seedBuiltinMCPVisibility
+	// is insert-if-absent, so a deleted row would be re-seeded on the next restart and
+	// the user's toggle-off would silently come back.
+	var stillThere bool
+	if err := d.QueryRow(`SELECT enabled FROM agent_visibility
+WHERE agent_id=$1 AND resource_kind='mcp' AND resource_id=$2`, ag.ID, mid).Scan(&stillThere); err != nil {
+		t.Fatalf("toggle-off should keep the row: %v", err)
+	}
+	if stillThere {
+		t.Fatal("toggle-off row should be enabled=false")
+	}
 	// skill visibility is name-keyed: verify the read, then deleting the skill's
 	// visibility rows (called when a skill is removed) clears it.
 	names, _ := d.AgentSkillNames(ag.ID)

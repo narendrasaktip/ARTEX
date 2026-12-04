@@ -920,6 +920,14 @@ INSERT INTO mcp_servers (name, transport, url, env, enabled)
 VALUES ('ScopeSentry', 'http', NULL, '{"X-API-Key":""}', false)
 ON CONFLICT (name) DO NOTHING;
 
+-- Placeholder for the host-side rea reverse-engineering MCP that skills/rea declares in its
+-- `mcps:` frontmatter. The command is a guess (rea ships on the host, not in the image), so the
+-- row is disabled: the operator points it at the real binary/args and enables it. Without the row
+-- the `mcps: rea` gate has nothing to connect to and the skill's tools never appear.
+INSERT INTO mcp_servers (name, transport, command, args, env, enabled)
+VALUES ('rea', 'stdio', 'rea-mcp', '[]', '{}', false)
+ON CONFLICT (name) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS mcp_tools_cache (
     id            BIGSERIAL PRIMARY KEY,
     server_id     BIGINT NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,

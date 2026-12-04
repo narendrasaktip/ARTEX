@@ -1172,13 +1172,16 @@ func (d *DB) ResourceAgents(kind string, resourceID int64) ([]int64, error) {
 // SetAgentVisibilityKind replaces the full set of visible resources of a kind for
 // an agent (agent-side bulk write). Bidirectional with the resource-side view —
 // both read/write the same agent_visibility rows.
+//
+// Removed resources are flipped to enabled=false, not deleted, for the same reason
+// as ToggleVisibility: the seed is insert-if-absent and would resurrect them.
 func (d *DB) SetAgentVisibilityKind(agentID int64, kind string, resourceIDs []int64) error {
 	tx, err := d.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM agent_visibility WHERE agent_id=$1 AND resource_kind=$2`, agentID, kind); err != nil {
+	if _, err := tx.Exec(`UPDATE agent_visibility SET enabled=false WHERE agent_id=$1 AND resource_kind=$2`, agentID, kind); err != nil {
 		return err
 	}
 	for _, rid := range resourceIDs {
@@ -1191,12 +1194,13 @@ ON CONFLICT (agent_id,resource_kind,resource_id,mcp_tool_name) DO UPDATE SET ena
 }
 
 // ToggleVisibility sets one (agent, kind, resource) visibility on/off (idempotent).
+//
+// Off writes enabled=false rather than DELETE, same policy as ToggleSkillVisibility:
+// seedBuiltinMCPVisibility is insert-if-absent, so a deleted row would be re-seeded
+// on the next restart and the user's toggle-off would not survive. Readers
+// (AgentVisible, ResourceAgents) filter on enabled, so a false row is invisible.
 func (d *DB) ToggleVisibility(agentID int64, kind string, resourceID int64, on bool) error {
-	if on {
-		_, err := d.Exec(`INSERT INTO agent_visibility(agent_id,resource_kind,resource_id,enabled) VALUES ($1,$2,$3,true)
-ON CONFLICT (agent_id,resource_kind,resource_id,mcp_tool_name) DO UPDATE SET enabled=true`, agentID, kind, resourceID)
-		return err
-	}
-	_, err := d.Exec(`DELETE FROM agent_visibility WHERE agent_id=$1 AND resource_kind=$2 AND resource_id=$3`, agentID, kind, resourceID)
+	_, err := d.Exec(`INSERT INTO agent_visibility(agent_id,resource_kind,resource_id,enabled) VALUES ($1,$2,$3,$4)
+ON CONFLICT (agent_id,resource_kind,resource_id,mcp_tool_name) DO UPDATE SET enabled=EXCLUDED.enabled`, agentID, kind, resourceID, on)
 	return err
 }

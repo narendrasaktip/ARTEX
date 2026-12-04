@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/Autumn-27/norma/skill"
+
+	"github.com/Autumn-27/artex/db"
 )
 
 // Every skill shipped in the repository's skills/ directory must parse cleanly
@@ -93,6 +95,39 @@ func TestShippedSkillsCarryChecklists(t *testing.T) {
 		for _, want := range []string{"## Worker checklist", "## Penetration testing checklist"} {
 			if !strings.Contains(string(raw), want) {
 				t.Errorf("skill %s is missing %q", e.Name(), want)
+			}
+		}
+	}
+}
+
+// A skill that names a server in `mcps:` is dead weight unless that server exists:
+// server/assembly.go gates on the name, so a typo or a missing seed row means the
+// skill loads and unlocks nothing. Every declared name must be a server the schema
+// seeds AND an entry in the visibility map, so the MCP menu pre-checks it.
+func TestShippedSkillMCPLinksResolve(t *testing.T) {
+	dir := filepath.Join("..", "skills")
+	_, err := os.ReadDir(dir)
+	if err != nil {
+		t.Skipf("no shipped skills dir: %v", err)
+	}
+	schema, err := os.ReadFile(filepath.Join("..", "db", "schema.sql"))
+	if err != nil {
+		t.Fatalf("read schema: %v", err)
+	}
+	reg, err := skill.LoadDir(dir)
+	if err != nil {
+		t.Fatalf("LoadDir on shipped skills: %v", err)
+	}
+	if reg == nil {
+		t.Fatal("no skills parsed")
+	}
+	for _, sk := range reg.List() {
+		for _, srv := range sk.MCPs {
+			if !strings.Contains(string(schema), "VALUES ('"+srv+"'") {
+				t.Errorf("skill %s declares mcps: %s but schema.sql seeds no such server", sk.Name, srv)
+			}
+			if _, ok := db.BuiltinMCPVisibility()[srv]; !ok {
+				t.Errorf("skill %s declares mcps: %s but it has no default agent visibility", sk.Name, srv)
 			}
 		}
 	}

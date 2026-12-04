@@ -352,6 +352,9 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedBuiltinSkillVisibility(); err != nil {
 		return fmt.Errorf("seed skill visibility: %w", err)
 	}
+	if err := d.seedBuiltinMCPVisibility(); err != nil {
+		return fmt.Errorf("seed mcp visibility: %w", err)
+	}
 	if err := d.seedDefaultInterceptRules(); err != nil {
 		return fmt.Errorf("seed intercept rules: %w", err)
 	}
@@ -460,6 +463,49 @@ INSERT INTO agent_skill_visibility(agent_id, skill_name, enabled)
 SELECT id, $2, true FROM agents WHERE key=$1
 ON CONFLICT (agent_id, skill_name) DO NOTHING`, key, skillName); err != nil {
 				return fmt.Errorf("skill %s → agent %s: %w", skillName, key, err)
+			}
+		}
+	}
+	return nil
+}
+
+// builtinMCPVisibility maps a shipped MCP server name → the agent keys that may
+// see it. Same policy as the skill map: every shipped server is reachable by the
+// agents that can actually use it, so enabling a server in the MCP menu is enough
+// to make it live instead of also requiring a manual per-agent checkbox.
+//
+// The two skill-gated servers (rea, ScopeSentry) are named in a visible skill's
+// `mcps:` frontmatter, so they stay deferred until that skill loads even when
+// directly visible (server/assembly.go: directVisible && !skillGated → global).
+// The binding here only pre-checks the menu and keeps the two sides in sync.
+var builtinMCPVisibility = map[string][]string{
+	// browser: the shared Playwright browser. The worker drives it; pentest has
+	// the playwright-cli skill and needs the same browser.
+	"browser": {"worker", "pentest"},
+	// rea: host-side reverse engineering, gated by skills/rea.
+	"rea": {"pentest", "worker"},
+	// ScopeSentry: asset sync + scope bookkeeping, gated by skills/scopesentry.
+	"ScopeSentry": {"pentest", "scope_hygiene"},
+}
+
+// BuiltinMCPVisibility exposes the shipped server → agent map (read-only) so a
+// test can assert every skill's `mcps:` name resolves to a seeded, visible server.
+func BuiltinMCPVisibility() map[string][]string { return builtinMCPVisibility }
+
+// seedBuiltinMCPVisibility binds the shipped MCP servers to their default agents.
+// Insert-if-absent, same reasoning as seedBuiltinSkillVisibility: ToggleVisibility
+// writes enabled=false rather than DELETE, so a user's toggle-off survives restart.
+// A server row that does not exist yet is skipped (schema.sql seeds the placeholders
+// before this runs; a user-deleted server simply has no binding).
+func (d *DB) seedBuiltinMCPVisibility() error {
+	for serverName, agentKeys := range builtinMCPVisibility {
+		for _, key := range agentKeys {
+			if _, err := d.Exec(`
+INSERT INTO agent_visibility(agent_id, resource_kind, resource_id, enabled)
+SELECT a.id, 'mcp', m.id, true FROM agents a, mcp_servers m
+WHERE a.key=$1 AND m.name=$2
+ON CONFLICT (agent_id, resource_kind, resource_id, mcp_tool_name) DO NOTHING`, key, serverName); err != nil {
+				return fmt.Errorf("mcp %s → agent %s: %w", serverName, key, err)
 			}
 		}
 	}

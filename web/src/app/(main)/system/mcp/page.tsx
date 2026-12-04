@@ -17,7 +17,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
-import type { Agent, MCPServer, MCPTool } from "@/lib/types";
+import type { Agent, MCPServer, MCPTool, SkillItem } from "@/lib/types";
 
 type Transport = "stdio" | "http" | "sse";
 type FormState = {
@@ -44,6 +44,7 @@ const emptyForm: FormState = {
 export default function MCPPage() {
   const [servers, setServers] = React.useState<MCPServer[]>([]);
   const [agents, setAgents] = React.useState<Agent[]>([]);
+  const [skills, setSkills] = React.useState<SkillItem[]>([]);
   const [visibility, setVisibility] = React.useState<Record<number, string[]>>({});
 
   const [open, setOpen] = React.useState(false);
@@ -60,6 +61,10 @@ export default function MCPPage() {
       .agents()
       .then(setAgents)
       .catch((error) => console.error("Failed to load agents for MCP server visibility:", error));
+    api
+      .skills()
+      .then(setSkills)
+      .catch((error) => console.error("Failed to load skills for MCP linkage:", error));
     api
       .mcpServers()
       .then((ss) => {
@@ -231,6 +236,21 @@ export default function MCPPage() {
           ? t('Revoked visibility from "{agent}"', { agent: agentName })
           : t('Granted visibility to "{agent}"', { agent: agentName }),
       );
+      load();
+    } catch (e) {
+      toast.error(t("Operation failed: {error}", { error: (e as Error).message }));
+    }
+  }
+
+  // A skill "links" a server by naming it in its `mcps:` frontmatter. Linking is what
+  // makes the server's tools deferred-but-reachable for every agent that can see the
+  // skill (server/assembly.go gates on it), so the two sides are edited from here too.
+  async function toggleSkillLink(skill: SkillItem, serverName: string) {
+    const on = (skill.mcps ?? []).includes(serverName);
+    const next = on ? (skill.mcps ?? []).filter((n) => n !== serverName) : [...(skill.mcps ?? []), serverName];
+    try {
+      await api.updateSkillMeta(skill.name, { mcps: next });
+      toast.success(on ? t('Unlinked skill "{name}"', { name: skill.name }) : t('Linked skill "{name}"', { name: skill.name }));
       load();
     } catch (e) {
       toast.error(t("Operation failed: {error}", { error: (e as Error).message }));
@@ -453,6 +473,23 @@ export default function MCPPage() {
                         onCheckedChange={() => toggleVisibility(s.id, a.id, a.name)}
                       />
                       {a.name}
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="grid gap-2" data-card-click-ignore>
+                <span className="text-muted-foreground text-xs">
+                  {t("Linked skills (a linked skill unlocks this server's tools when it loads)")}
+                </span>
+                <div className="flex flex-wrap gap-x-4 gap-y-2">
+                  {skills.map((sk) => (
+                    <div key={sk.name} className="flex items-center gap-2 text-sm">
+                      <Checkbox
+                        aria-label={sk.name}
+                        checked={(sk.mcps ?? []).includes(s.name)}
+                        onCheckedChange={() => toggleSkillLink(sk, s.name)}
+                      />
+                      {sk.name}
                     </div>
                   ))}
                 </div>
