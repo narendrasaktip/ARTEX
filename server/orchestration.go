@@ -668,6 +668,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.reseedMainAgentPrompt()         // mainagent prompt updated to orchestration-only (no shell/file/HTTP tools) → old DBs append a new default version (one-time)
 	s.reseedAutoPrompt()              // auto prompt hardened with explicit spawn_task(seed_first_intent=true) dispatch rules (one-time)
 	s.reseedPlannerPrompt()           // planner prompt: rewrites the "zero intents" justification rules + adds quantitative acceptance checks (one-time)
+	s.reseedPentestPrompt()           // pentest prompt: kill-chain phase block naming the per-class skills (one-time)
 	s.reseedWorkerPrompt()            // worker prompt: adds the evidence bar for negative conclusions (one-time)
 	s.reseedWorkerPromptToolGotchas() // worker prompt: tool gotchas (dalfox flags, WebFetch vs .js, grep exit 1, DSL, spill, pip) + no-sleep lease rule (one-time)
 	s.reseedWorkerPromptWebSearch()   // worker prompt: web_search usage rules (one-time)
@@ -675,6 +676,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.seedTriageAgent()               // seeds the "finding triage" agent: real/duplicate/noise verdict + severity (one-time)
 	s.seedScopeHygieneAgent()         // seeds the "scope hygiene" agent: prunes out-of-scope assets on insert (one-time)
 	s.seedExploitAgent()              // seeds the "exploitation" agent: fingerprint → public exploit / msf module → proof (one-time)
+	s.seedExploitSkillRebind()        // per-class exploitation skills onto the exploit agent on existing DBs (one-time)
 	s.seedAgentWebSearchRebind()      // web_search on for the seeder agents on existing DBs (their seeds return early there) (one-time)
 	s.upgradeReporterTriggerMessage() // backfill migration for old DBs: makes the reporter send evidence_version back (one-time)
 	s.upgradeExploitTriggerFilter()   // backfill migration for old DBs: narrows the exploit trigger to fingerprint-shaped facts (one-time)
@@ -958,6 +960,33 @@ func (s *Server) reseedAutoPrompt() {
 	log.Printf("[prompts] auto prompt: appended a new default version (explicit dispatch rules, one-time)")
 }
 
+// reseedPentestPrompt refreshes the solo pentest prompt to [the current code
+// default] — the default body gained a kill-chain phase block naming the
+// per-class skills. settings flag guard → done only once. Fresh DBs need nothing.
+func (s *Server) reseedPentestPrompt() {
+	const flag = "pentest_prompt_killchain_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	defer func() { _ = s.m.pg.SetSetting(flag, "true") }()
+	a, err := s.m.pg.GetAgentByKey("pentest")
+	if err != nil || a == nil {
+		return
+	}
+	tmpl := agent.BuiltinPromptSeeds()["pentest"]
+	if tmpl == "" {
+		return
+	}
+	if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
+		return
+	}
+	if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
+		log.Printf("[prompts] failed to refresh pentest prompt to the new default: %v", err)
+		return
+	}
+	log.Printf("[prompts] pentest prompt: appended a new default version (kill-chain phase block, one-time)")
+}
+
 // reseedPlannerPrompt refreshes the planner prompt to [the current code default] — the default body was slimmed down and "restraint" demoted to
 // dedup-only, adding "depth over coverage" and the "hard floor: with unmet goals and no running intents, output is mandatory", and bounding the re-check of negative conclusions.
 // Bump the flag below (currently v2) whenever the default changes materially so existing old DBs refresh once more. SeedPromptIfEmpty is first-insert-only; versions already in old DBs never got it, so version management
@@ -965,7 +994,7 @@ func (s *Server) reseedAutoPrompt() {
 // settings flag guard → done only once. Fresh DBs need nothing (SeedPromptIfEmpty already seeds the latest default). Structurally identical to
 // reseedGoalsPrompt.
 func (s *Server) reseedPlannerPrompt() {
-	const flag = "planner_prompt_compact_realistic_v2"
+	const flag = "planner_prompt_compact_realistic_v3"
 	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
 		return
 	}
@@ -986,7 +1015,7 @@ func (s *Server) reseedPlannerPrompt() {
 		log.Printf("[prompts] failed to refresh planner prompt to the new default: %v", err)
 		return
 	}
-	log.Printf("[prompts] planner prompt: appended a new default version (slimmed rework + restraint demoted to dedup + depth-first + bounded negative re-checks, one-time)")
+	log.Printf("[prompts] planner prompt: appended a new default version (kill-chain phase coverage block, one-time)")
 }
 
 // reseedWorkerPrompt refreshes the worker prompt to [the current code default] — the record_fact section of the default body dropped the whole "for negative conclusions,
@@ -995,7 +1024,7 @@ func (s *Server) reseedPlannerPrompt() {
 // SeedPromptIfEmpty is first-insert-only; versions already in old DBs never got it, so version management [appends a new version] and switches to it; old versions stay in history and can be recovered.
 // settings flag guard → done only once. Fresh DBs need nothing. Structurally identical to reseedGoalsPrompt.
 func (s *Server) reseedWorkerPrompt() {
-	const flag = "worker_prompt_compact_v4"
+	const flag = "worker_prompt_compact_v5"
 	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
 		return
 	}
@@ -1016,7 +1045,7 @@ func (s *Server) reseedWorkerPrompt() {
 		log.Printf("[prompts] failed to refresh worker prompt to the new default: %v", err)
 		return
 	}
-	log.Printf("[prompts] worker prompt: appended a new default version (context-lookup section narrowed to list_assets/list_findings, dropping list_facts/node_detail/asset_neighbors, one-time)")
+	log.Printf("[prompts] worker prompt: appended a new default version (kill-chain phase discipline block, one-time)")
 }
 
 // reseedWorkerPromptToolGotchas refreshes the worker prompt to [the current code default] — the default body gained a
@@ -1283,6 +1312,16 @@ func (s *Server) seedScopeHygieneAgent() {
 	log.Printf("[scope-hygiene] seeded the 'scope hygiene' agent + insert_assets trigger")
 }
 
+// exploitAgentSkills is the exploit agent's default skill set: the per-class
+// exploitation skills plus weaponization and privesc, so a fingerprint it picks
+// up has a technique to run instead of a bare msf module guess.
+var exploitAgentSkills = []string{
+	"exploit-db", "metasploit", "payload-c2", "local-privesc",
+	"sqli", "xss", "ssti", "command-injection", "lfi-traversal",
+	"idor-bola", "file-upload", "business-logic", "http-smuggling",
+	"subdomain-takeover",
+}
+
 // seedExploitAgent presets an "exploit" custom agent (builtin=false,
 // editable/deletable): takes a confirmed fingerprint and turns it into proof —
 // public exploit via searchsploit or a Metasploit module — one-shot, with the
@@ -1325,10 +1364,13 @@ func (s *Server) seedExploitAgent() {
 		// traffic is bound to it — prove_goal refuses an unbound finding. Without
 		// these two the agent could register proof it could never close.
 		"get_finding_traffic", "bind_finding_traffic",
+		// capability: a foothold this agent obtains is a held capability, and the
+		// prompt tells it to record one. Without the tool the foothold stays prose.
+		"record_capability", "upsert_hypothesis",
 	}); err != nil {
 		log.Printf("[exploit] failed to bind tools: %v", err)
 	}
-	if err := s.m.pg.SetAgentSkillVisibility(a.ID, []string{"exploit-db", "metasploit"}); err != nil {
+	if err := s.m.pg.SetAgentSkillVisibility(a.ID, exploitAgentSkills); err != nil {
 		log.Printf("[exploit] failed to set skill visibility: %v", err)
 	}
 	// record_fact, not report_finding: exploitation runs BEFORE a finding exists.
@@ -1545,6 +1587,37 @@ func (s *Server) seedAgentWebSearchRebind() {
 	if _, err := s.m.pg.Exec(`UPDATE agents SET web_search=true WHERE key IN ('reporter','triage','scope_hygiene','exploit','retester')`); err != nil {
 		log.Printf("[agents] failed to enable web_search for seeder agents: %v", err)
 		return // on error the flag is not set; retried on next startup
+	}
+	_ = s.m.pg.SetSetting(flag, "true")
+}
+
+// seedExploitSkillRebind gives the exploit agent the per-class exploitation
+// skills on existing DBs. seedExploitAgent returns early when the agent already
+// exists, so its SetAgentSkillVisibility never runs there. Insert-if-absent so a
+// later deliberate toggle-off is not overridden. Also refreshes the exploit
+// prompt, which gained a skill-routing block: SeedPromptIfEmpty is first-insert
+// only, so an existing DB would keep the old body.
+func (s *Server) seedExploitSkillRebind() {
+	const flag = "exploit_skill_rebind_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	for _, name := range exploitAgentSkills {
+		if _, err := s.m.pg.Exec(`
+			INSERT INTO agent_skill_visibility(agent_id, skill_name, enabled)
+			SELECT id, $2, true FROM agents WHERE key='exploit'
+			ON CONFLICT (agent_id, skill_name) DO NOTHING`, name); err != nil {
+			log.Printf("[exploit] failed to rebind skill %s: %v", name, err)
+			return // on error the flag is not set; retried on next startup
+		}
+	}
+	if a, err := s.m.pg.GetAgentByKey("exploit"); err == nil && a != nil {
+		if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && cur != agent.ExploitDefaultPrompt {
+			if _, err := s.m.pg.ResetPromptToDefault(a.ID, agent.ExploitDefaultPrompt); err != nil {
+				log.Printf("[exploit] failed to refresh prompt: %v", err)
+				return
+			}
+		}
 	}
 	_ = s.m.pg.SetSetting(flag, "true")
 }

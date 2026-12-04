@@ -469,6 +469,23 @@ var builtinSkillVisibility = map[string][]string{
 	// lookup the exploit agent has.
 	"exploit-db": {"pentest", "worker", "exploit", "retester"},
 	"metasploit": {"pentest", "worker", "exploit", "retester"},
+	// per-class web exploitation: worker runs the probes, pentest agent
+	// plans them, exploit agent drives the ones that need a session,
+	// retester re-verifies the finding with the same technique.
+	"sqli":               {"pentest", "worker", "exploit", "retester"},
+	"xss":                {"pentest", "worker", "exploit", "retester"},
+	"ssti":               {"pentest", "worker", "exploit", "retester"},
+	"command-injection":  {"pentest", "worker", "exploit", "retester"},
+	"lfi-traversal":      {"pentest", "worker", "exploit", "retester"},
+	"idor-bola":          {"pentest", "worker", "exploit", "retester"},
+	"file-upload":        {"pentest", "worker", "exploit", "retester"},
+	"business-logic":     {"pentest", "worker", "exploit", "retester"},
+	"http-smuggling":     {"pentest", "worker", "exploit", "retester"},
+	"subdomain-takeover": {"pentest", "worker", "exploit", "retester"},
+	// weaponization + post-exploitation: exploit agent owns the session,
+	// worker generates and stages, retester re-proves the escalation.
+	"payload-c2":    {"pentest", "worker", "exploit", "retester"},
+	"local-privesc": {"pentest", "worker", "exploit", "retester"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default
@@ -516,6 +533,10 @@ var builtinMCPVisibility = map[string][]string{
 // BuiltinMCPVisibility exposes the shipped server → agent map (read-only) so a
 // test can assert every skill's `mcps:` name resolves to a seeded, visible server.
 func BuiltinMCPVisibility() map[string][]string { return builtinMCPVisibility }
+
+// BuiltinSkillVisibility exposes the shipped skill → agent map (read-only) so a
+// test can assert every skill directory on disk is actually reachable by an agent.
+func BuiltinSkillVisibility() map[string][]string { return builtinSkillVisibility }
 
 // seedBuiltinMCPVisibility binds the shipped MCP servers to their default agents.
 // Insert-if-absent, same reasoning as seedBuiltinSkillVisibility: ToggleVisibility

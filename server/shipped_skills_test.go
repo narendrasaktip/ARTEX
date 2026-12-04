@@ -100,6 +100,26 @@ func TestShippedSkillsCarryChecklists(t *testing.T) {
 	}
 }
 
+// A shipped skill nobody can see is a skill nobody uses: every directory under
+// skills/ must be in the visibility map, or the seed never binds it to an agent
+// and the file is dead weight on disk.
+func TestShippedSkillsAreVisibleToAnAgent(t *testing.T) {
+	dir := filepath.Join("..", "skills")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Skipf("no shipped skills dir: %v", err)
+	}
+	vis := db.BuiltinSkillVisibility()
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if len(vis[e.Name()]) == 0 {
+			t.Errorf("skill %s has no default agent visibility (add it to builtinSkillVisibility)", e.Name())
+		}
+	}
+}
+
 // A skill that names a server in `mcps:` is dead weight unless that server exists:
 // server/assembly.go gates on the name, so a typo or a missing seed row means the
 // skill loads and unlocks nothing. Every declared name must be a server the schema

@@ -21,7 +21,7 @@ RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
     bash ca-certificates curl wget dnsutils git iputils-ping jq netcat-openbsd \
-    nmap openssh-client perl python3 python3-pip procps whois masscan dirb \
+    nmap openssh-client perl python3 python3-pip procps whois masscan dirb crunch \
     whatweb wapiti fierce hydra john socat tcpdump smbclient ldap-utils snmp \
     proxychains4 sshpass wafw00f gobuster wfuzz sslscan testssl.sh python-is-python3 \
     dnsrecon dnsenum python3-impacket python3-paramiko python3-scapy libpcap0.8 xz-utils \
@@ -128,10 +128,11 @@ RUN chmod 0755 /usr/local/bin/artex-exec-wrap; \
     katana -version >/dev/null; ffuf -V >/dev/null; dalfox --version >/dev/null; sqlmap --version >/dev/null; \
     test "$(nuclei -tl -silent -duc | wc -l)" -gt 10000; \
     for b in curl nmap nuclei httpx subfinder katana ffuf dalfox sqlmap whatweb wapiti fierce \
-    wafw00f hydra john socat masscan dirb proxychains4 sshpass gobuster \
+    wafw00f hydra john socat masscan dirb crunch proxychains4 sshpass gobuster \
     wfuzz sslscan testssl dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun python3 jq node npm playwright searchsploit \
     hashcat xxd binwalk checksec apktool mitmproxy java ruby gcc make pipx unzip \
     interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection \
+    sstimap commix smuggler cloud_enum subjack linpeas sliver-server sliver-client certipy bloodhound-python \
     bbot chisel ligolo-agent ligolo-proxy; do \
     command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }; done; \
     # metasploit is amd64-only; HOME must be writable for its config root.

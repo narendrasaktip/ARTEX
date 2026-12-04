@@ -59,14 +59,18 @@ set -eux; \
              FFUF_SUM="$FFUF_SHA256_AMD64"; DALFOX_SUM="$DALFOX_SHA256_AMD64"; \
              DNSX_SUM="$DNSX_SHA256_AMD64"; NAABU_SUM="$NAABU_SHA256_AMD64"; \
              TLSX_SUM="$TLSX_SHA256_AMD64"; CDNCHECK_SUM="$CDNCHECK_SHA256_AMD64"; \
-             AMASS_SUM="$AMASS_SHA256_AMD64" ;; \
+             AMASS_SUM="$AMASS_SHA256_AMD64"; \
+             SLIVER_SERVER_SUM="$SLIVER_SERVER_SHA256_AMD64"; SLIVER_CLIENT_SUM="$SLIVER_CLIENT_SHA256_AMD64"; \
+             SUBJACK_SUM="$SUBJACK_SHA256_AMD64"; LINPEAS_SUM="$LINPEAS_SHA256_AMD64" ;; \
       arm64) PD_ARCH=arm64; FFUF_ARCH=arm64; DALFOX_ARCH=aarch64; \
              NUCLEI_SUM="$NUCLEI_SHA256_ARM64"; HTTPX_SUM="$HTTPX_SHA256_ARM64"; \
              SUBFINDER_SUM="$SUBFINDER_SHA256_ARM64"; KATANA_SUM="$KATANA_SHA256_ARM64"; \
              FFUF_SUM="$FFUF_SHA256_ARM64"; DALFOX_SUM="$DALFOX_SHA256_ARM64"; \
              DNSX_SUM="$DNSX_SHA256_ARM64"; NAABU_SUM="$NAABU_SHA256_ARM64"; \
              TLSX_SUM="$TLSX_SHA256_ARM64"; CDNCHECK_SUM="$CDNCHECK_SHA256_ARM64"; \
-             AMASS_SUM="$AMASS_SHA256_ARM64" ;; \
+             AMASS_SUM="$AMASS_SHA256_ARM64"; \
+             SLIVER_SERVER_SUM="$SLIVER_SERVER_SHA256_ARM64"; SLIVER_CLIENT_SUM="$SLIVER_CLIENT_SHA256_ARM64"; \
+             SUBJACK_SUM="$SUBJACK_SHA256_ARM64"; LINPEAS_SUM="$LINPEAS_SHA256_ARM64" ;; \
       *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     mkdir -p /out; \
@@ -168,6 +172,28 @@ JWT_TOOL_COMMIT="${JWT_TOOL_COMMIT:-3bc7407cf2222d6a821dcc19c776e5a1b1cb9a9b}"
 ENUM4LINUX_NG_COMMIT="${ENUM4LINUX_NG_COMMIT:-288826fd9ee89b61d846e59f17b77bae4fb671ee}"
 GOPHERUS_COMMIT="${GOPHERUS_COMMIT:-90a2fd5799342bbd493966ed95ed2489068ea568}"
 SSRFMAP_COMMIT="${SSRFMAP_COMMIT:-290e07d75c52d68e021b6d0b4200c2a41ea20365}"
+# Exploitation-phase tooling: one tool per injection class the skills name.
+SSTIMAP_COMMIT="${SSTIMAP_COMMIT:-1c27fdb4a4cc7d55b66fc0e16937ee7de7047490}"
+COMMIX_COMMIT="${COMMIX_COMMIT:-cb1d4fa17dfd215d234f2256b1266c5f926849dc}"
+SMUGGLER_COMMIT="${SMUGGLER_COMMIT:-2be871e6151ce85167a277fab21c74c851d8b20b}"
+CLOUD_ENUM_COMMIT="${CLOUD_ENUM_COMMIT:-21af4f9b0899bebb8f0b6dd4c0839eec33d2bb19}"
+CERTIPY_VERSION="${CERTIPY_VERSION:-5.1.0}"
+BLOODHOUND_VERSION="${BLOODHOUND_VERSION:-1.9.0}"
+# C2 + takeover + local privesc enumerators. Sliver is the C2: it generates its
+# own implants, so no msfvenom round-trip is needed for a staged payload.
+SLIVER_VERSION="${SLIVER_VERSION:-v1.7.9}"
+SLIVER_SERVER_SHA256_AMD64="${SLIVER_SERVER_SHA256_AMD64:-6c54ea94961f15de22bb765911b850d054e66f69069e4b799ab7cc3134e8ef36}"
+SLIVER_SERVER_SHA256_ARM64="${SLIVER_SERVER_SHA256_ARM64:-b2e67738c7bf0dd4d03614755b05264fb07a000c0c49d1fd16bf4384942e5c24}"
+SLIVER_CLIENT_SHA256_AMD64="${SLIVER_CLIENT_SHA256_AMD64:-9f66bd5d55ec190905688184b029032a0e8c454ff83b76c91884f65384207672}"
+SLIVER_CLIENT_SHA256_ARM64="${SLIVER_CLIENT_SHA256_ARM64:-ef4b09e52cfb7bdfd1a93e18f6d73040bd6bd85b3aeada828d442b5cfe91d3ae}"
+SUBJACK_VERSION="${SUBJACK_VERSION:-v3.1.0}"
+SUBJACK_SHA256_AMD64="${SUBJACK_SHA256_AMD64:-632bd003cd97deb77f5ce5bd4a8d9fe5e08668eb5a2016ea6c01c45e7f472a2a}"
+SUBJACK_SHA256_ARM64="${SUBJACK_SHA256_ARM64:-686ae108c5605adac99e71ab3260740eef736a5f48b1a74e3c18907c3b2029e5}"
+# PEASS-ng tags by date, not semver; the tag is the pin.
+PEASS_VERSION="${PEASS_VERSION:-20261202-1c3baba4}"
+LINPEAS_SHA256_AMD64="${LINPEAS_SHA256_AMD64:-535708c51f49cecb488321b905313123ba3b841b4ed410122af2ae22385b9429}"
+LINPEAS_SHA256_ARM64="${LINPEAS_SHA256_ARM64:-ac9caba96e75289459e0a3aa4a63034b50fe1887ef30f8dc816a8d31420d446d}"
+WINPEAS_SHA256="${WINPEAS_SHA256:-8cbae3b0ac3e7a40ea9aa2cc5c8296af025c918788031104aa17f988a7f73e0b}"
 
 # Bare-binary assets (no archive) need their own helper: fetch() assumes tar.
 fetchbin() { url="$1"; want="$2"; name="$3"; \
@@ -244,6 +270,26 @@ set -eux; \
       [ -x "/out/ligolo-$part" ] || { echo "ligolo-$part missing" >&2; exit 1; }; \
     done
 
+# ------------------------------------------- C2 / takeover / local privesc ---
+# sliver: the C2. It mints its own implants (mtls/https/dns/wg) so a staged
+# payload needs no msfvenom round-trip, and the client drives the server over
+# gRPC. Both halves ship; the server is started by the worker on demand.
+set -eux; \
+    for part in server client; do \
+      if [ "$part" = server ]; then want="$SLIVER_SERVER_SUM"; else want="$SLIVER_CLIENT_SUM"; fi; \
+      curl -fsSL "$gh/BishopFox/sliver/releases/download/$SLIVER_VERSION/sliver-${part}_linux-${PD_ARCH}" -o "/tmp/sliver-$part"; \
+      got="$(sha256sum "/tmp/sliver-$part" | cut -d' ' -f1)"; \
+      if [ "$want" != "$got" ]; then echo "checksum mismatch sliver-$part: want $want got $got" >&2; exit 1; fi; \
+      install -m 0755 "/tmp/sliver-$part" "/out/sliver-$part"; rm -f "/tmp/sliver-$part"; \
+      [ -x "/out/sliver-$part" ] || { echo "sliver-$part missing" >&2; exit 1; }; \
+    done; \
+    fetchbin "$gh/haccer/subjack/releases/download/$SUBJACK_VERSION/subjack-linux-${PD_ARCH}" \
+      "$SUBJACK_SUM" subjack; \
+    fetchbin "$gh/peass-ng/PEASS-ng/releases/download/$PEASS_VERSION/linpeas_linux_${PD_ARCH}" \
+      "$LINPEAS_SUM" linpeas; \
+    fetchbin "$gh/peass-ng/PEASS-ng/releases/download/$PEASS_VERSION/winPEASx64.exe" \
+      "$WINPEAS_SHA256" winPEASx64.exe
+
 # kerbrute publishes amd64 only; empty dir keeps the downstream COPY happy.
 if [ "${TARGETARCH:-amd64}" = amd64 ]; then
   fetchbin "$gh/ropnop/kerbrute/releases/download/$KERBRUTE_VERSION/kerbrute_linux_amd64" \
@@ -263,19 +309,32 @@ set -eux; \
     gitpin https://github.com/cddmp/enum4linux-ng "$ENUM4LINUX_NG_COMMIT" /opt/enum4linux-ng; \
     gitpin https://github.com/ticarpi/jwt_tool "$JWT_TOOL_COMMIT" /opt/jwt_tool; \
     gitpin https://github.com/Pennyw0rth/NetExec "$NEXEC_COMMIT" /opt/netexec; \
+    gitpin https://github.com/vladko312/SSTImap "$SSTIMAP_COMMIT" /opt/sstimap; \
+    gitpin https://github.com/commixproject/commix "$COMMIX_COMMIT" /opt/commix; \
+    gitpin https://github.com/defparam/smuggler "$SMUGGLER_COMMIT" /opt/smuggler; \
+    gitpin https://github.com/initstring/cloud_enum "$CLOUD_ENUM_COMMIT" /opt/cloud_enum; \
     printf '#!/bin/sh\nexec /opt/pytools/bin/python /opt/gopherus/gopherus.py "$@"\n' > /out/gopherus; \
     printf '#!/bin/sh\nexec /opt/pytools/bin/python /opt/ssrfmap/ssrfmap.py "$@"\n' > /out/ssrfmap; \
     printf '#!/bin/sh\nexec /opt/pytools/bin/python /opt/enum4linux-ng/enum4linux-ng.py "$@"\n' > /out/enum4linux-ng; \
     printf '#!/bin/sh\nexec /opt/pytools/bin/python /opt/jwt_tool/jwt_tool.py "$@"\n' > /out/jwt_tool; \
-    chmod 0755 /out/gopherus /out/ssrfmap /out/enum4linux-ng /out/jwt_tool; \
+    printf '#!/bin/sh\nexec /opt/pytools/bin/python /opt/sstimap/sstimap.py "$@"\n' > /out/sstimap; \
+    printf '#!/bin/sh\nexec /opt/pytools/bin/python /opt/commix/commix.py "$@"\n' > /out/commix; \
+    printf '#!/bin/sh\nexec /opt/pytools/bin/python /opt/smuggler/smuggler.py "$@"\n' > /out/smuggler; \
+    printf '#!/bin/sh\nexec /opt/pytools/bin/python /opt/cloud_enum/cloud_enum.py "$@"\n' > /out/cloud_enum; \
+    chmod 0755 /out/gopherus /out/ssrfmap /out/enum4linux-ng /out/jwt_tool /out/sstimap /out/commix /out/smuggler /out/cloud_enum; \
     # gitpin strips .git, so poetry-dynamic-versioning cannot read a tag; the
     # bypass var is the documented way to supply the version at build time.
     PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/out POETRY_DYNAMIC_VERSIONING_BYPASS=0.0.0 \
-      pipx install --pip-args='--no-cache-dir' /opt/netexec; \
+    pipx install --pip-args='--no-cache-dir' /opt/netexec; \
     PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/out pipx install --pip-args='--no-cache-dir' frida-tools objection; \
-    chmod -R a+rX /opt/pytools /opt/pipx /opt/gopherus /opt/ssrfmap /opt/enum4linux-ng /opt/jwt_tool /opt/netexec; \
-    for b in interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection; do \
-      [ -x "/out/$b" ] || { echo "$b not staged" >&2; exit 1; }; done
+    # AD tooling the active-directory skill names: certipy for ADCS, bloodhound-python
+    # for the collector. Both are pipx console scripts, pinned by version.
+    PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/out pipx install --pip-args='--no-cache-dir' \
+      "certipy-ad==$CERTIPY_VERSION" "bloodhound==$BLOODHOUND_VERSION"; \
+    chmod -R a+rX /opt/pytools /opt/pipx /opt/gopherus /opt/ssrfmap /opt/enum4linux-ng /opt/jwt_tool /opt/netexec /opt/sstimap /opt/commix /opt/smuggler /opt/cloud_enum; \
+    for b in interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection \
+      sstimap commix smuggler cloud_enum certipy bloodhound-python subjack linpeas sliver-server sliver-client; do \
+    [ -x "/out/$b" ] || { echo "$b not staged" >&2; exit 1; }; done
 
 # -------------------------------------------------------- nuclei templates ---
 # nuclei ships no templates in the binary: on first run it clones

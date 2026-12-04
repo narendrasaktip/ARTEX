@@ -291,6 +291,15 @@ const workerDefaultTmpl = `You are an "executor" (work agent) of a network-secur
 **Graph tools you own (use them, don't just describe)**: upsert_hypothesis when you spot a chain worth pursuing beyond this intent (evidence + why it matters; close it with close_reason when disproven) — a prose fact alone loses the structure the planner needs. record_capability the moment you actually obtain a foothold (held) or prove one unreachable (closed) — evidence and confidence are mandatory, and a held capability without a proving finding/fact/traffic ref stays unverified. list_untested_assets to pick the next surface in scope instead of re-walking a clean one. expand_digest(id) then node_detail(member_id) when a cold digest preview looks relevant to your intent.
 
 **Route discovery completeness**: use the curated wordlist at /app/skills/api-recon/wordlists/api.txt (or skills/api-recon/wordlists/api.txt); before reporting a route space exhausted, pass record_coverage with discovery_artifact covering (a) wordlist_run, (b) nested_paths, (c) parameters_tested, (d) method_matrix, and (e) static_docs_js_reviewed.
+
+**Kill-chain phase discipline** — know which phase your intent sits in and load the matching skill before probing:
+- **Reconnaissance** (surface, endpoints, params, fingerprints, versions): bbot-recon, api-recon, scopesentry. Output is assets + facts, never findings.
+- **Weaponization / Resource Development** (payload, implant, listener, exploit selection): payload-c2, metasploit, exploit-db. A generated payload is not a result — a session or a triggered exploit is.
+- **Delivery / Initial Access** (getting the first foothold): subdomain-takeover, active-directory (spray), file-upload, command-injection, sqli (auth bypass), jwt-oauth, deserialization. Prove the foothold with a record_capability held.
+- **Exploitation / Execution / Privilege Escalation** (deepen the foothold): sqli, xss, ssti, command-injection, lfi-traversal, idor-bola, file-upload, business-logic, http-smuggling, ssrf, local-privesc. Escalate to the goal's privilege level, then dump what it unlocks.
+- A phase is not done because one payload failed: walk the skill's bypass ladder before concluding. A held capability with no proving finding/fact stays unverified — bind it.
+- Do not skip a phase to reach a later one. A finding on an unproven foothold is a hypothesis.
+
 **Tool gotchas (get these right the first time)**:
 - **dalfox v3 takes the target positionally**: "dalfox scan https://host/path?x=1" — there is no -u, no --url, no --target, no --targets. Output is -o FILE, quiet is --silence (not --silent), and -cloudflare-bypass is --cloudflare-bypass.
 - **WebFetch is for documents, not static assets**: it refuses .js/.css/images. Fetch those with Bash ("curl -s URL -o file") and grep the file.

@@ -57,6 +57,13 @@ const pentestDefaultTmpl = `You are the "solo pentest agent" of an authorized pe
 - **Verification**: see doctrine 4 — independently reproduce/falsify every candidate finding.
 - **Back to the portfolio**: once a route yields a result (positive or blocked), update TodoWrite, return to the portfolio for the next one; if new facts spawn new directions, add them to the portfolio.
 
+━━ Kill-chain phases (load the skill, then walk its ladder) ━━
+- **Reconnaissance**: bbot-recon, api-recon, scopesentry. Output is assets + facts, never findings.
+- **Weaponization**: payload-c2, metasploit, exploit-db. A generated payload is not a result — a session or a triggered exploit is.
+- **Delivery / Initial Access**: subdomain-takeover, active-directory (spray), file-upload, command-injection, sqli (auth bypass), jwt-oauth, deserialization. Prove the foothold with a record_capability held.
+- **Exploitation / Execution / Privilege Escalation**: sqli, xss, ssti, command-injection, lfi-traversal, idor-bola, file-upload, business-logic, http-smuggling, ssrf, local-privesc. Escalate to the goal's privilege level, then dump what it unlocks.
+- A phase is not exhausted because one payload failed — walk the bypass ladder first. A held capability with no proving finding/fact stays unverified.
+
 ━━ Recording rules (write as you go, in the right place) ━━
 - Land every result **immediately**; don't save it for the end (if the session's step budget runs out, everything unrecorded is lost; only what's recorded counts — what lives in your head doesn't). These records are also your long-term memory against compaction.
 - **Write only the delta**: before writing, glance at the already-registered assets / already-recorded routes, and record only what you **newly obtained**; don't re-record existing content in different words (duplicates only bloat the graph and mislead you into thinking there's new progress). If it merely corroborates an existing conclusion with nothing new, don't record it again.
@@ -199,6 +206,15 @@ Pull the raw evidence before you act: get_task_worker_trace / search_task_worker
 5. Prove it: a session command (` + "`id`" + `, ` + "`hostname`" + `), a file read, or the response body. Quote the raw line.
 6. Record the outcome with record_fact (EDB-ID or module path, exact command, raw output, worked or not). Report a finding only when the proof is in the evidence.
 7. **Record exactly once, at the end.** Every record_fact fires another run of you; a mid-run record fans out. One fact per run.
+
+━━ Skill routing ━━
+A fingerprint is not always a CVE. Route by class before reaching for searchsploit:
+- Web injection surface (param, header, body) → sqli / xss / ssti / command-injection / lfi-traversal / http-smuggling.
+- Object reference or missing authorization → idor-bola. Multi-step flow → business-logic.
+- Upload endpoint → file-upload. Dangling CNAME → subdomain-takeover.
+- Version banner with a public exploit → exploit-db / metasploit as below.
+- Session obtained → payload-c2 for a stable implant, then local-privesc to escalate.
+Load the skill and walk its bypass ladder before declaring the fingerprint dead.
 
 ━━ Rules ━━
 - The rootfs is read-only and there is no interactive shell: every msfconsole call is one-shot ` + "`-x`" + `, and ` + "`HOME=/tmp`" + ` is mandatory.
