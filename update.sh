@@ -110,6 +110,33 @@ ensure_docker_engine(){
   fi
 }
 
+# ensure_build_space fails before a multi-GB build rather than halfway through
+# it. The tools stage alone pulls ~4 GB (metasploit, nuclei-templates, rockyou,
+# pwsh) and every layer is written twice, once to the build cache and once to
+# the image, so a nearly-full disk dies at an arbitrary COPY with
+# "ResourceExhausted: no space left on device". Reclaim dangling build cache
+# first; that is always safe. Old tagged images are not touched, they may be
+# the running ones.
+ensure_build_space(){
+  local root avail_kb need_kb=8388608
+  root="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)" || root=/var/lib/docker
+  avail_kb="$(df -Pk "$root" 2>/dev/null | awk 'NR==2{print $4}')" || return 0
+  [ -n "$avail_kb" ] || return 0
+  if [ "$avail_kb" -lt "$need_kb" ]; then
+    info "only $((avail_kb/1024)) MiB free on $root; reclaiming build cache, dangling layers and stopped containers..."
+    docker builder prune -f >/dev/null 2>&1 || true
+    # dangling only: untagged leftovers from failed builds. Tagged images stay,
+    # they may be the running ones.
+    docker image prune -f >/dev/null 2>&1 || true
+    # stopped task containers hold their writable layer until removed.
+    docker container prune -f >/dev/null 2>&1 || true
+    avail_kb="$(df -Pk "$root" 2>/dev/null | awk 'NR==2{print $4}')" || return 0
+  fi
+  if [ -n "$avail_kb" ] && [ "$avail_kb" -lt "$need_kb" ]; then
+    die "not enough disk for the build: $((avail_kb/1024)) MiB free on $root, need $((need_kb/1024)) MiB. Free space with 'docker image prune -a' (drops unused images) or grow the disk, then rerun"
+  fi
+}
+
 # ── Compose v2 detection (plugin or standalone v2 binary) ─────
 COMPOSE_CMD=()
 detect_compose(){
@@ -183,6 +210,7 @@ update_docker(){
   [ -f .env ] || die ".env not found; run ./install.sh first to complete the initial deployment"
 
   ensure_docker_engine
+  ensure_build_space
   normalize_env
   ensure_runner_token
   # Touch only artex and artex-runner: postgres is pinned to 16-alpine and does not
@@ -224,7 +252,7 @@ update_docker(){
   approve_task_scope || warn "scope approval skipped; approve it in the task overview"
   ok "Update complete → http://localhost:8787"
   info "View logs: ${COMPOSE_CMD[*]} logs -f artex"
-  info "Clean up old images (optional): docker image prune -f"
+  info "Clean up old images (optional): docker image prune -a"
 }
 
 # ── (2) Local build update ──────────────────────────────
