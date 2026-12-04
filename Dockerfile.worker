@@ -77,19 +77,30 @@ RUN pip3 install --no-cache-dir --break-system-packages \
       requests aiohttp beautifulsoup4 lxml pyyaml jinja2 dirsearch==0.5.0 arjun==2.2.7
 COPY --from=tools /out/ /usr/local/bin/
 COPY --from=tools /opt/sqlmap /opt/sqlmap
+COPY --from=tools /opt/exploitdb /opt/exploitdb
 COPY --from=tools /opt/nuclei-templates /opt/nuclei-templates
+# metasploit bundle is amd64-only; the tools stage skips it on arm64.
+COPY --from=tools /opt/metasploit-framework /opt/metasploit-framework
 COPY --from=wrap-build /out/artex-exec-wrap /usr/local/bin/artex-exec-wrap
 RUN chmod 0755 /usr/local/bin/artex-exec-wrap; \
     ln -s /opt/sqlmap/sqlmap.py /usr/local/bin/sqlmap; \
     ln -s /usr/bin/testssl /usr/local/bin/testssl.sh; \
+    ln -s /opt/exploitdb/searchsploit /usr/local/bin/searchsploit; \
+    ln -s /opt/metasploit-framework/bin/msfconsole /usr/local/bin/msfconsole; \
+    ln -s /opt/metasploit-framework/bin/msfvenom /usr/local/bin/msfvenom; \
     nuclei -version >/dev/null; httpx -version >/dev/null; subfinder -version >/dev/null; \
     dnsx -version >/dev/null; naabu -version >/dev/null; tlsx -version >/dev/null; cdncheck -version >/dev/null; \
     katana -version >/dev/null; ffuf -V >/dev/null; dalfox --version >/dev/null; sqlmap --version >/dev/null; \
     test "$(nuclei -tl -silent -duc | wc -l)" -gt 10000; \
     for b in curl nmap nuclei httpx subfinder katana ffuf dalfox sqlmap whatweb wapiti fierce \
-             wafw00f hydra john socat masscan dirb proxychains4 sshpass gobuster \
-             wfuzz sslscan testssl dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun python3 jq node npm playwright; do \
-      command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }; done; \
+    wafw00f hydra john socat masscan dirb proxychains4 sshpass gobuster \
+    wfuzz sslscan testssl dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun python3 jq node npm playwright; do \
+    command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }; done; \
+    # metasploit is amd64-only; HOME must be writable for its config root.
+    if [ "$(dpkg --print-architecture)" = amd64 ]; then \
+      HOME=/tmp msfconsole --version >/dev/null; \
+      HOME=/tmp searchsploit --help >/dev/null; \
+    fi; \
     python3 -c "import aiohttp"; \
     test -f /app/skills/api-recon/wordlists/api.txt
 

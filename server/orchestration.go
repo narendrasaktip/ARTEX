@@ -620,6 +620,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.seedReporterAgent()             // seeds the "report writer" agent + tool bindings + finding trigger (one-time)
 	s.seedTriageAgent()               // seeds the "finding triage" agent: real/duplicate/noise verdict + severity (one-time)
 	s.seedScopeHygieneAgent()         // seeds the "scope hygiene" agent: prunes out-of-scope assets on insert (one-time)
+	s.seedExploitAgent()              // seeds the "exploitation" agent: fingerprint → public exploit / msf module → proof (one-time)
 	s.upgradeReporterTriggerMessage() // backfill migration for old DBs: makes the reporter send evidence_version back (one-time)
 	s.seedFindingTrafficTools()       // adds optional evidence params and read-only evidence tools, preserving user config
 	s.seedFindingWorkflowTools()
@@ -1157,6 +1158,45 @@ func (s *Server) seedScopeHygieneAgent() {
 		log.Printf("[scope-hygiene] failed to create trigger: %v", err)
 	}
 	log.Printf("[scope-hygiene] seeded the 'scope hygiene' agent + insert_assets trigger")
+}
+
+// seedExploitAgent presets an "exploit" custom agent (builtin=false,
+// editable/deletable): takes a confirmed fingerprint and turns it into proof —
+// public exploit via searchsploit or a Metasploit module — one-shot, with the
+// session or response as evidence. One-time (settings flag guard).
+func (s *Server) seedExploitAgent() {
+	const flag = "exploit_agent_seed_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	defer func() { _ = s.m.pg.SetSetting(flag, "true") }() // attempt only once regardless of outcome
+
+	if exist, _ := s.m.pg.GetAgentByKey("exploit"); exist != nil {
+		return // key already taken (user created it) — do not overwrite
+	}
+	a, err := s.m.pg.CreateAgent("exploit", "Exploitation",
+		"Turns a confirmed fingerprint into proof: public exploit or Metasploit module, one-shot, with the session or response as evidence.")
+	if err != nil {
+		log.Printf("[exploit] failed to create agent: %v", err)
+		return
+	}
+	if err := s.m.pg.SeedPromptIfEmpty(a.ID, agent.ExploitDefaultPrompt); err != nil {
+		log.Printf("[exploit] seed prompt failed: %v", err)
+	}
+	// parallel + none: one fingerprint per run, several concurrently.
+	if err := s.m.pg.SetAgentTriggerBehavior("exploit", "parallel", "none", 3); err != nil {
+		log.Printf("[exploit] failed to set trigger run policy: %v", err)
+	}
+	if err := s.m.pg.AddAgentToToolBinding("exploit", []string{
+		"record_fact", "report_finding", "list_assets", "get_task_node_detail",
+		"get_task_graph", "list_task_findings",
+	}); err != nil {
+		log.Printf("[exploit] failed to bind tools: %v", err)
+	}
+	if err := s.m.pg.SetAgentSkillVisibility(a.ID, []string{"exploit-db", "metasploit"}); err != nil {
+		log.Printf("[exploit] failed to set skill visibility: %v", err)
+	}
+	log.Printf("[exploit] seeded the 'exploitation' agent")
 }
 
 // seedAutoReportFindingBinding adds "auto" to report_finding's binding ONCE so

@@ -128,7 +128,10 @@ RUN set -eux; \
 # plus the baked nuclei template set (see the tools stage for why it is baked).
 COPY --from=tools /out/ /usr/local/bin/
 COPY --from=tools /opt/sqlmap /opt/sqlmap
+COPY --from=tools /opt/exploitdb /opt/exploitdb
 COPY --from=tools /opt/nuclei-templates /opt/nuclei-templates
+# metasploit bundle is amd64-only; the tools stage skips it on arm64.
+COPY --from=tools /opt/metasploit-framework /opt/metasploit-framework
 # Read by nuclei in preference to $HOME/nuclei-templates, so root and the executor
 # resolve the same set. The directory stays root-owned and world-readable; scans
 # never need to write to it. The second variable keeps the set frozen: without it a
@@ -142,6 +145,9 @@ ENV NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates \
 # with the latest release inside the layer we are about to inspect.
 RUN set -eux; \
     ln -s /opt/sqlmap/sqlmap.py /usr/local/bin/sqlmap; \
+    ln -s /opt/exploitdb/searchsploit /usr/local/bin/searchsploit; \
+    ln -s /opt/metasploit-framework/bin/msfconsole /usr/local/bin/msfconsole; \
+    ln -s /opt/metasploit-framework/bin/msfvenom /usr/local/bin/msfvenom; \
     nuclei -version >/dev/null; httpx -version; subfinder -version; katana -version; \
     ffuf -V >/dev/null; dalfox --version >/dev/null; sqlmap --version >/dev/null; \
     templates="$(nuclei -tl -silent -duc | wc -l)"; \

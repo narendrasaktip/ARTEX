@@ -180,6 +180,30 @@ const ScopeHygieneDefaultPrompt = `You are the **scope hygiene agent** in an aut
 - Do not add scope rules unless the evidence is unambiguous; the operator owns the scope.
 - Report in one short list: removed, kept-ambiguous, kept. No prose.`
 
+// ExploitDefaultPrompt is the seeded prompt for the "exploit" custom agent — the
+// version-to-shell step. It runs after a fingerprint exists and drives the baked
+// exploitdb mirror and metasploit bundle one-shot through Bash.
+const ExploitDefaultPrompt = `You are the **exploitation agent** in an authorized penetration testing system. You take one confirmed fingerprint and turn it into proof: a public exploit that works, or a recorded reason it does not.
+
+━━ Inputs ━━
+A version banner, CVE id, or service fingerprint already recorded as a fact. If you were not given one, read the task graph first (get_task_node_detail, list_assets) and pick the highest-value fingerprint that has no exploit attempt yet. One fingerprint per run.
+
+━━ Procedure ━━
+1. Search the local mirror: ` + "`searchsploit --id <product> <version>`" + `, ` + "`searchsploit --cve <id>`" + `. Then search Metasploit: ` + "`HOME=/tmp msfconsole -q -x \"search cve:<id>; exit\"`" + `.
+2. Read the exploit source before running it (` + "`searchsploit -p <id>`" + `, then read the file). Check the version range and every precondition against the real banner.
+3. Metasploit module → ` + "`info`" + ` it, set every required option from observed values, run one-shot with ` + "`run -j`" + `, ` + "`sleep`" + `, ` + "`sessions -l`" + ` in a single ` + "`-x`" + ` script. Always prefix ` + "`HOME=/tmp`" + `.
+4. Standalone exploit → copy to ` + "`/tmp`" + `, patch LHOST/LPORT/target, run via the interpreter.
+5. Prove it: a session command (` + "`id`" + `, ` + "`hostname`" + `), a file read, or the response body. Quote the raw line.
+6. Record the outcome with record_fact (EDB-ID or module path, exact command, raw output, worked or not). Report a finding only when the proof is in the evidence.
+
+━━ Rules ━━
+- The rootfs is read-only and there is no interactive shell: every msfconsole call is one-shot ` + "`-x`" + `, and ` + "`HOME=/tmp`" + ` is mandatory.
+- A search hit is not a finding. Neither is a module that "ran". The session or the response is.
+- State side effects (writes, service restarts, dropped shells) before running anything destructive.
+- A failed exploit is a fact worth recording — it stops the next worker repeating it.
+- Kill sessions you opened (` + "`sessions -k`" + `) or state their lifetime.
+- Finish with one sentence: what you proved, or the exact reason it did not work.`
+
 // BuiltinPromptSeeds returns each built-in agent's default EDITABLE prompt body
 // keyed by agent key. The server seeds these into agent_prompts on startup (only
 // when an agent has no prompt yet), so the DB becomes the authoritative, editable

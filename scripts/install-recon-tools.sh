@@ -1,9 +1,11 @@
 #!/bin/sh
-# Pinned, checksum-verified recon binaries, sqlmap checkout and nuclei template set.
+# Pinned, checksum-verified recon binaries, sqlmap/exploitdb checkouts, the
+# metasploit-framework bundle and the nuclei template set.
 # Shared by the panel image (Dockerfile) and the sandbox worker (Dockerfile.worker),
 # so both ship the same tools and the digests live in one place.
-# Outputs: /out/<binaries>, /opt/sqlmap, /opt/nuclei-templates.
-# Needs: curl git unzip ca-certificates. Requires TARGETARCH.
+# Outputs: /out/<binaries>, /opt/sqlmap, /opt/exploitdb, /opt/metasploit-framework,
+# /opt/nuclei-templates.
+# Needs: curl git unzip ca-certificates dpkg. Requires TARGETARCH.
 set -eu
 NUCLEI_VERSION="${NUCLEI_VERSION:-v3.11.1}"
 NUCLEI_SHA256_AMD64="${NUCLEI_SHA256_AMD64:-ea63d4ae232808cd7c6bc00d0142428e231fab59dae01042246097d195835ab6}"
@@ -40,8 +42,12 @@ AMASS_SHA256_AMD64="${AMASS_SHA256_AMD64:-4c12b725e4ce4981ece93a5e1566bd7391be1f
 AMASS_SHA256_ARM64="${AMASS_SHA256_ARM64:-02316f4e5703420cd86890c3c61f6d56ed10277d2bfea076d4e5cfd1a6b6099a}"
 SQLMAP_VERSION="${SQLMAP_VERSION:-1.9.9}"
 SQLMAP_COMMIT="${SQLMAP_COMMIT:-cceda39208b5aad478de2c3f731df4239d9881f6}"
+EXPLOITDB_COMMIT="${EXPLOITDB_COMMIT:-09ecda1d544a0d5c31fdfba0a4ad0af04ab70c49}"
+# apt.metasploit.com publishes amd64 only; the arm64 path skips the bundle.
+MSF_VERSION="${MSF_VERSION:-6.5.14~20261203055653.git.7.acedcfe~1rapid7-1}"
+MSF_SHA256_AMD64="${MSF_SHA256_AMD64:-e4ce9d20367b38ce600f670226b9653a760284b5824a5e7fc3d1e0444ad60199}"
 apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl git unzip \
+      ca-certificates curl git unzip dpkg zstd \
     && rm -rf /var/lib/apt/lists/*
 set -eux; \
     case "${TARGETARCH:-amd64}" in \
@@ -98,7 +104,32 @@ set -eux; \
     git clone --quiet --depth 1 --branch "$SQLMAP_VERSION" https://github.com/sqlmapproject/sqlmap /opt/sqlmap; \
     commit="$(git -C /opt/sqlmap rev-parse HEAD)"; \
     if [ "$commit" != "$SQLMAP_COMMIT" ]; then echo "sqlmap commit mismatch: want $SQLMAP_COMMIT got $commit" >&2; exit 1; fi; \
-    rm -rf /opt/sqlmap/.git
+    rm -rf /opt/sqlmap/.git; \
+    git clone --quiet --depth 1 https://gitlab.com/exploit-database/exploitdb /opt/exploitdb; \
+    commit="$(git -C /opt/exploitdb rev-parse HEAD)"; \
+    if [ "$commit" != "$EXPLOITDB_COMMIT" ]; then echo "exploitdb commit mismatch: want $EXPLOITDB_COMMIT got $commit" >&2; exit 1; fi; \
+    rm -rf /opt/exploitdb/.git; \
+    ln -s /opt/exploitdb/searchsploit /out/searchsploit; \
+    [ -x /opt/exploitdb/searchsploit ] || { echo "searchsploit missing" >&2; exit 1; }
+
+# ------------------------------------------------------- metasploit bundle ---
+# The omnibus .deb carries its own ruby and gems under /opt/metasploit-framework,
+# so it needs no Depends and no system ruby. Extracted, not installed: dpkg -i
+# would run maintainer scripts against a rootfs the worker never writes to.
+# amd64 only — the Rapid7 repo has no arm64 dist.
+if [ "${TARGETARCH:-amd64}" = amd64 ]; then
+  set -eux; \
+    asset="metasploit-framework_${MSF_VERSION}_amd64.deb"; \
+    curl -fsSL "https://apt.metasploit.com/pool/main/m/metasploit-framework/$asset" -o "/tmp/$asset"; \
+    got="$(sha256sum "/tmp/$asset" | cut -d' ' -f1)"; \
+    if [ "$MSF_SHA256_AMD64" != "$got" ]; then echo "checksum mismatch for $asset: want $MSF_SHA256_AMD64 got $got" >&2; exit 1; fi; \
+    dpkg-deb -x "/tmp/$asset" /tmp/msf; \
+    mv /tmp/msf/opt/metasploit-framework /opt/metasploit-framework; \
+    rm -rf "/tmp/$asset" /tmp/msf; \
+    for b in msfconsole msfvenom; do \
+      ln -s "/opt/metasploit-framework/bin/$b" "/out/$b"; \
+      [ -x "/opt/metasploit-framework/bin/$b" ] || { echo "$b missing" >&2; exit 1; }; done
+fi
 
 # -------------------------------------------------------- nuclei templates ---
 # nuclei ships no templates in the binary: on first run it clones
