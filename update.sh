@@ -222,8 +222,23 @@ update_docker(){
   # need upgrading along (pulling it wastes bandwidth, and a major version bump
   # risks compatibility). The worker and proxy images are built locally because the
   # runner creates one container of each per task.
-  info "Building the panel and the sandbox images from this checkout…"
+  # artex-worker is FROM artex:local. A docker-container buildx builder keeps its
+  # own image store, so it cannot see the image the panel build just produced and
+  # tries to pull artex:local from Docker Hub ("pull access denied, repository does
+  # not exist"). The default builder is the docker driver and shares the daemon's
+  # image store, so pin the builds to it when it exists.
+  if docker buildx inspect default >/dev/null 2>&1; then
+    docker buildx use default >/dev/null 2>&1 || true
+    export BUILDX_BUILDER=default
+  else
+    warn "buildx builder 'default' is missing; the worker build may not see artex:local"
+  fi
+  info "Building the panel and the sandbox images from this checkout..."
   "${COMPOSE_CMD[@]}" build artex artex-runner
+  # The worker is FROM artex:local; fail here with a readable message rather
+  # than inside buildx if the panel build did not produce it.
+  docker image inspect artex:local >/dev/null 2>&1 \
+    || die "the panel build did not produce artex:local; the worker image cannot be built"
   "${COMPOSE_CMD[@]}" --profile build-only build artex-worker artex-egress-proxy
   # The agent's prompt names these tools and the skills wordlists; a silent build
   # regression must stop here, not in a live task.
@@ -238,9 +253,11 @@ update_docker(){
       secretsdump dpapi dpapidump getST getTGT GetNPUsers GetUserSPNs ticketer ticketConverter \
       goldenPac raiseChild regsecrets reg dacledit owneredit rbcd addcomputer changepasswd \
       lookupsid samrdump wmiexec psexec smbclient ntlmrelayx mssqlclient pypykatz lsassy donpapi \
-      pwsh monkey365; do
+      pwsh monkey365 nomore403 crlfuzz cloudflared byp4xx whatwaf; do
       command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }
     done
+    command -v x8 >/dev/null || echo "note: x8 is amd64-only, absent on arm64"
+    command -v tor >/dev/null || { echo "worker image is missing tor" >&2; exit 1; }
     test -f /usr/local/bin/winPEASx64.exe
     test -f /usr/local/bin/mimikatz.exe; test -f /usr/local/bin/mimikatz32.exe
     node -e "require(\"puppeteer-core\")"
