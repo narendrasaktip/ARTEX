@@ -192,7 +192,10 @@ fi
 caddy validate --config /etc/caddy/Caddyfile
 fi
 
-mkdir -p data keys
+# data/spill must exist before compose: the runner bind-mounts it and Docker
+# would otherwise create it root:root 0755 on the host, which the executor
+# group cannot write. The runner creates the per-task dirs below it.
+mkdir -p data keys data/spill
 chmod 700 keys
 docker compose config --quiet
 # The worker and egress-proxy images sit behind the build-only profile, so a
