@@ -102,6 +102,7 @@ apt-get update && apt-get install -y --no-install-recommends \
       python3-venv pipx default-jre-headless \
       build-essential python3-dev \
       libicu72 libssl3 \
+      golang-go \
     && rm -rf /var/lib/apt/lists/*
 set -eux; \
     case "${TARGETARCH:-amd64}" in \
@@ -205,6 +206,26 @@ GOWITNESS_SHA256_AMD64="${GOWITNESS_SHA256_AMD64:-063ac21063ec96992a9bd7216bf05b
 GOWITNESS_SHA256_ARM64="${GOWITNESS_SHA256_ARM64:-207f4abd2e6129f601346e44a3768e0549dd39a4498ee8602b1774b1a100c477}"
 KERBRUTE_VERSION="${KERBRUTE_VERSION:-v1.0.3}"
 KERBRUTE_SHA256_AMD64="${KERBRUTE_SHA256_AMD64:-710a9d2653c8bd3689e451778dab9daec0de4c4c75f900788ccf23ef254b122a}"
+# WAF / rate-limit evasion set. x8 publishes amd64 only (gz, no arm64
+# asset) so it is arch-gated like kerbrute. byp4xx has no releases and no
+# tags: pin the main head commit and build the single stdlib-only .go file.
+# WhatWaf resolves content/{plugins,tampers,files} relative to CWD, so its
+# wrapper cd's into /opt/whatwaf first (rootfs is read-only at runtime).
+X8_VERSION="${X8_VERSION:-v4.3.0}"
+X8_SHA256_AMD64="${X8_SHA256_AMD64:-b3e54da4c0cc62163a3485addea6671368ee69342ea5740e56d6d6112196bd0e}"
+NOMORE403_VERSION="${NOMORE403_VERSION:-v2.0.1}"
+NOMORE403_SHA256_AMD64="${NOMORE403_SHA256_AMD64:-8e9758de82fd43196f96aeb1cd3d6048ade9253722a090a742f61067b278eadd}"
+NOMORE403_SHA256_ARM64="${NOMORE403_SHA256_ARM64:-aab5362c871bac0072c085d01b2bfd450513efcdefd865834d56924e17d408d0}"
+CRLFUZZ_VERSION="${CRLFUZZ_VERSION:-v1.4.1}"
+CRLFUZZ_SHA256_AMD64="${CRLFUZZ_SHA256_AMD64:-033e97108f1ead4dbd810843316ca3eb9e7be48bb27e058010bd3d919a0a6235}"
+CRLFUZZ_SHA256_ARM64="${CRLFUZZ_SHA256_ARM64:-6f0de652a71827329dbcab504702e4a4464611c99fca2fd1ebd4ed062c58f060}"
+CLOUDFLARED_VERSION="${CLOUDFLARED_VERSION:-2026.12.0}"
+CLOUDFLARED_SHA256_AMD64="${CLOUDFLARED_SHA256_AMD64:-55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef}"
+CLOUDFLARED_SHA256_ARM64="${CLOUDFLARED_SHA256_ARM64:-113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373}"
+# b337580, not the newer d0c8199: that commit adds a duplicate wg/verbose
+# declaration and an unused net/http import, so it does not compile.
+BYP4XX_COMMIT="${BYP4XX_COMMIT:-b337580a3a62f9af604ad29e12161573bf3c36ed}"
+WHATWAF_COMMIT="${WHATWAF_COMMIT:-20d42bfc4a69e0087844924817e194c5b9233d9e}"
 JADX_VERSION="${JADX_VERSION:-v1.5.7}"
 JADX_SHA256="${JADX_SHA256:-1755e4242ade71a077438723689f404079592ec7764a3a0572f98fef94ebcbf3}"
 KUBECTL_VERSION="${KUBECTL_VERSION:-v1.37.3}"
@@ -246,10 +267,14 @@ gitpin() { repo="$1"; commit="$2"; dest="$3"; \
 case "${TARGETARCH:-amd64}" in
 amd64) INTERACTSH_SUM="$INTERACTSH_SHA256_AMD64"; GOWITNESS_SUM="$GOWITNESS_SHA256_AMD64"; \
        KUBECTL_SUM="$KUBECTL_SHA256_AMD64"; CHISEL_SUM="$CHISEL_SHA256_AMD64"; \
-       LIGOLO_AGENT_SUM="$LIGOLO_AGENT_SHA256_AMD64"; LIGOLO_PROXY_SUM="$LIGOLO_PROXY_SHA256_AMD64" ;;
+       LIGOLO_AGENT_SUM="$LIGOLO_AGENT_SHA256_AMD64"; LIGOLO_PROXY_SUM="$LIGOLO_PROXY_SHA256_AMD64"; \
+       NOMORE403_SUM="$NOMORE403_SHA256_AMD64"; CRLFUZZ_SUM="$CRLFUZZ_SHA256_AMD64"; \
+       CLOUDFLARED_SUM="$CLOUDFLARED_SHA256_AMD64" ;;
 arm64) INTERACTSH_SUM="$INTERACTSH_SHA256_ARM64"; GOWITNESS_SUM="$GOWITNESS_SHA256_ARM64"; \
        KUBECTL_SUM="$KUBECTL_SHA256_ARM64"; CHISEL_SUM="$CHISEL_SHA256_ARM64"; \
-       LIGOLO_AGENT_SUM="$LIGOLO_AGENT_SHA256_ARM64"; LIGOLO_PROXY_SUM="$LIGOLO_PROXY_SHA256_ARM64" ;;
+       LIGOLO_AGENT_SUM="$LIGOLO_AGENT_SHA256_ARM64"; LIGOLO_PROXY_SUM="$LIGOLO_PROXY_SHA256_ARM64"; \
+       NOMORE403_SUM="$NOMORE403_SHA256_ARM64"; CRLFUZZ_SUM="$CRLFUZZ_SHA256_ARM64"; \
+       CLOUDFLARED_SUM="$CLOUDFLARED_SHA256_ARM64" ;;
 *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;;
 esac
 
@@ -362,12 +387,53 @@ if [ "${TARGETARCH:-amd64}" = amd64 ]; then
   [ -x /out/kerbrute ] || { echo "kerbrute not staged" >&2; exit 1; }
 fi
 
+# ------------------------------------------- WAF / rate-limit evasion set ---
+set -eux; \
+    fetchbin "$gh/devploit/nomore403/releases/download/$NOMORE403_VERSION/nomore403_linux_${PD_ARCH}" \
+      "$NOMORE403_SUM" nomore403; \
+    fetch "$gh/dwisiswant0/crlfuzz/releases/download/$CRLFUZZ_VERSION" \
+      "crlfuzz_${CRLFUZZ_VERSION#v}_linux_${PD_ARCH}.tar.gz" "$CRLFUZZ_SUM" crlfuzz; \
+    fetchbin "$gh/cloudflare/cloudflared/releases/download/$CLOUDFLARED_VERSION/cloudflared-linux-${PD_ARCH}" \
+      "$CLOUDFLARED_SUM" cloudflared
+
+# x8 publishes amd64 only, gz-wrapped. Same gate as kerbrute.
+if [ "${TARGETARCH:-amd64}" = amd64 ]; then
+  set -eux; \
+    curl -fsSL "$gh/Sh1Yo/x8/releases/download/$X8_VERSION/x86_64-linux-x8.gz" -o /tmp/x8.gz; \
+    got="$(sha256sum /tmp/x8.gz | cut -d' ' -f1)"; \
+    if [ "$X8_SHA256_AMD64" != "$got" ]; then echo "checksum mismatch x8: want $X8_SHA256_AMD64 got $got" >&2; exit 1; fi; \
+    gunzip -c /tmp/x8.gz > /out/x8; chmod 0755 /out/x8; rm -f /tmp/x8.gz; \
+    [ -x /out/x8 ] || { echo "x8 not staged" >&2; exit 1; }
+fi
+
+# byp4xx: no releases, no tags, single stdlib-only .go file. Build it, keep
+# the templates/ tree next to the binary, wrapper cd's so os.Open("templates/…")
+# resolves on the read-only rootfs.
+set -eux; \
+    gitpin https://github.com/lobuhi/byp4xx "$BYP4XX_COMMIT" /opt/byp4xx; \
+    cd /opt/byp4xx; \
+    go build -trimpath -ldflags='-s -w' -o /opt/byp4xx/byp4xx byp4xx.go; \
+    cd /; \
+    printf '#!/bin/sh\ncd /opt/byp4xx && exec /opt/byp4xx/byp4xx "$@"\n' > /out/byp4xx; \
+    chmod 0755 /out/byp4xx; \
+    [ -x /opt/byp4xx/byp4xx ] || { echo "byp4xx build failed" >&2; exit 1; }; \
+    [ -f /opt/byp4xx/templates/verbs.txt ] || { echo "byp4xx templates missing" >&2; exit 1; }
+
+# WhatWaf: py3-clean at this commit (raw_input shimmed). content/ is resolved
+# from CWD, so the wrapper cd's; $HOME/.whatwaf/whatwaf.sqlite is created by
+# lib/database.py on first run and HOME is a writable tmpfs at runtime.
+set -eux; \
+    gitpin https://github.com/Ekultek/WhatWaf "$WHATWAF_COMMIT" /opt/whatwaf; \
+    printf '#!/bin/sh\ncd /opt/whatwaf && exec /opt/pytools/bin/python /opt/whatwaf/whatwaf "$@"\n' > /out/whatwaf; \
+    chmod 0755 /out/whatwaf; \
+    [ -f /opt/whatwaf/content/files/auth.key ] || { echo "whatwaf content missing" >&2; exit 1; }
+
 # Python tooling: one shared venv under /opt, wrappers in /out. pipx for the
 # three that ship console entry points (NetExec, frida-tools, objection).
 set -eux; \
     python3 -m venv /opt/pytools; \
     /opt/pytools/bin/pip install --no-cache-dir -q \
-    requests pycryptodomex ldap3 pyyaml dnspython pysocks "impacket==$IMPACKET_VERSION" \
+      requests beautifulsoup4 pycryptodomex ldap3 pyyaml dnspython pysocks "impacket==$IMPACKET_VERSION" \
     "pypykatz==$PYPYKATZ_VERSION" "lsassy==$LSASSY_VERSION"; \
     # impacket ships its console scripts as .data/scripts/*.py, which pip drops in
     # the venv bin. Wrap every one out to /out by bare name. Generic loop, not a
@@ -422,7 +488,7 @@ set -eux; \
     # for the collector. Both are pipx console scripts, pinned by version.
     PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/out pipx install --pip-args='--no-cache-dir' "certipy-ad==$CERTIPY_VERSION"; \
     PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/out pipx install --pip-args='--no-cache-dir' "bloodhound==$BLOODHOUND_VERSION"; \
-    chmod -R a+rX /opt/pytools /opt/donpapi /opt/pipx /opt/gopherus /opt/ssrfmap /opt/enum4linux-ng /opt/jwt_tool /opt/netexec /opt/sstimap /opt/commix /opt/smuggler /opt/cloud_enum; \
+    chmod -R a+rX /opt/pytools /opt/donpapi /opt/pipx /opt/gopherus /opt/ssrfmap /opt/enum4linux-ng /opt/jwt_tool /opt/netexec /opt/sstimap /opt/commix /opt/smuggler /opt/cloud_enum /opt/byp4xx /opt/whatwaf; \
     for b in nuclei httpx subfinder katana amass dnsx naabu tlsx cdncheck ffuf dalfox \
     interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection \
     sstimap commix smuggler cloud_enum certipy bloodhound-python subjack linpeas \
@@ -430,9 +496,10 @@ set -eux; \
     secretsdump dpapi dpapidump getST getTGT GetNPUsers GetUserSPNs ticketer ticketConverter \
     goldenPac raiseChild regsecrets reg dacledit owneredit rbcd addcomputer changepasswd \
     lookupsid samrdump wmiexec psexec smbclient ntlmrelayx mssqlclient pypykatz lsassy donpapi \
-    pwsh monkey365; do \
+    pwsh monkey365 nomore403 crlfuzz cloudflared byp4xx whatwaf; do \
     [ -x "/out/$b" ] || { echo "$b not staged" >&2; exit 1; }; done; \
-    [ -f /out/winPEASx64.exe ] || { echo "winPEASx64.exe not staged" >&2; exit 1; }
+    [ -f /out/winPEASx64.exe ] || { echo "winPEASx64.exe not staged" >&2; exit 1; }; \
+    if [ "${TARGETARCH:-amd64}" = amd64 ]; then [ -x /out/x8 ] || { echo "x8 not staged" >&2; exit 1; }; fi
 
 # -------------------------------------------------------- nuclei templates ---
 # nuclei ships no templates in the binary: on first run it clones

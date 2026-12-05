@@ -499,6 +499,11 @@ var builtinSkillVisibility = map[string][]string{
 	// credential access: exploit agent owns the session and dumps, worker
 	// stages and parses, retester re-proves a captured credential.
 	"credential-dumping": {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner"},
+	// delivery / access: the worker hits the filter, the exploit agent drives
+	// the bypass to the payload, the pentest agent plans it, retester re-proves
+	// the bypass still holds, triage judges it, reporter writes it, planner plans.
+	"waf-bypass":       {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner"},
+	"ratelimit-bypass": {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner"},
 	// goals (one-shot decomposer, no tools) and auto (never receives the skill
 	// meta-tool, it dispatches through spawn_task) stay at zero on purpose.
 }

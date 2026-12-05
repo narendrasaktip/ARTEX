@@ -154,6 +154,10 @@ COPY --from=tools /opt/sstimap /opt/sstimap
 COPY --from=tools /opt/commix /opt/commix
 COPY --from=tools /opt/smuggler /opt/smuggler
 COPY --from=tools /opt/cloud_enum /opt/cloud_enum
+# byp4xx and WhatWaf both read data files relative to CWD, so the /out wrappers
+# cd into these trees. The trees must exist in the runtime image.
+COPY --from=tools /opt/byp4xx /opt/byp4xx
+COPY --from=tools /opt/whatwaf /opt/whatwaf
 # pwsh + Monkey365: /usr/local/bin/pwsh is a symlink into /opt/pwsh, so the tree
 # must exist here too. Monkey365 is imported by absolute path from /opt.
 COPY --from=tools /opt/pwsh /opt/pwsh
