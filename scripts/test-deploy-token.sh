@@ -34,5 +34,10 @@ output=$(printf 'artex | [auth] Setup token for the /setup page: %s\n' "$token" 
 output=$(printf 'no token\n' | print_setup_token)
 [[ $output == *'No new setup token found.'* ]]
 echo 'setup token output checks passed'
-grep -q 'compose --profile build-only build --pull artex-worker artex-egress-proxy' "$root/deploy.sh"
+grep -q 'compose --profile build-only build artex-worker artex-egress-proxy' "$root/deploy.sh"
 echo 'profile image build check passed'
+# artex-worker is FROM artex:local; --pull would make buildx resolve it against
+# the registry instead of the daemon store.
+grep -q 'BUILDX_BUILDER=default' "$root/deploy.sh"
+grep -q 'docker image inspect artex:local' "$root/deploy.sh"
+echo 'local base image build check passed'

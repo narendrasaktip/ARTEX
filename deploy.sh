@@ -197,15 +197,29 @@ chmod 700 keys
 docker compose config --quiet
 # The worker and egress-proxy images sit behind the build-only profile, so a
 # plain build skips them and the runner fails with "No such image".
+# artex-worker is FROM artex:local. A docker-container buildx builder keeps its
+# own image store, so it cannot see the image the panel build just produced and
+# tries to pull artex:local from Docker Hub ("pull access denied, repository does
+# not exist"). The default builder is the docker driver and shares the daemon's
+# image store, so pin the builds to it when it exists.
+if docker buildx inspect default >/dev/null 2>&1; then
+  docker buildx use default >/dev/null 2>&1 || true
+  export BUILDX_BUILDER=default
+else
+  echo "warning: buildx builder 'default' is missing; the worker build may not see artex:local" >&2
+fi
 docker compose build --pull artex artex-runner
-docker compose --profile build-only build --pull artex-worker artex-egress-proxy
+# No --pull here: artex:local is local-only, and --pull makes buildx resolve it
+# against the registry instead of the daemon store.
+docker image inspect artex:local >/dev/null 2>&1 || { echo "the panel build did not produce artex:local; the worker image cannot be built." >&2; exit 1; }
+docker compose --profile build-only build artex-worker artex-egress-proxy
 for image in artex:local artex-runner:local artex-worker:local artex-egress-proxy:local; do
   docker image inspect "$image" >/dev/null 2>&1 || { echo "Image $image missing after build." >&2; exit 1; }
 done
 # Fail here rather than in a live task: the worker prompt names these tools and
 # the skills wordlists, so a silent build regression must stop the deploy.
 docker run --rm --entrypoint sh artex-worker:local -c '
-  for b in curl nmap nuclei httpx subfinder katana ffuf dalfox sqlmap whatweb wapiti fierce wafw00f hydra john socat masscan dirb proxychains4 sshpass gobuster wfuzz sslscan testssl dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun python3 jq node npm playwright searchsploit hashcat xxd binwalk checksec apktool mitmproxy java ruby gcc make pipx unzip interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection; do
+  for b in curl nmap nuclei httpx subfinder katana ffuf dalfox sqlmap whatweb wapiti fierce wafw00f hydra john socat masscan dirb proxychains4 sshpass gobuster wfuzz sslscan testssl dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun python3 jq node npm playwright searchsploit hashcat xxd binwalk checksec apktool mitmproxy java ruby gcc make pipx unzip interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection nomore403 crlfuzz cloudflared byp4xx whatwaf tor; do
     command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }
   done
   # metasploit and kerbrute ship amd64 only; HOME must be writable for msf config.
