@@ -63,7 +63,7 @@ fltmc filters
 
 Kernel-callback enumeration needs kernel debugging (windbg) or a driver-inspection tool. Record every callback class you can observe; the inventory is the baseline artifact.
 
-**Step 2: survey user-mode hooks.** Dump the in-memory `ntdll.dll` `.text` section from a process carrying the EDR's injected DLL, diff it against the on-disk `C:\Windows\System32\ntdll.dll`, and treat every divergence as a hook site. `pe-sieve64.exe /pid <pid> /shellc 3 /modules 3 /dir hooks_dump` automates the sweep. The dump is the artifact; the report cites hook offsets.
+**Step 2: survey user-mode hooks.** Dump the in-memory `ntdll.dll` `.text` section from a process carrying the EDR's injected DLL, diff it against the on-disk `C:\Windows\System32\ntdll.dll`, and treat every divergence as a hook site. `pe-sieve64.exe /pid <pid> /shellc 3 /modules 3 /dir hooks_dump` automates the sweep (Windows-side binary, not in the image — copy it to the target). The dump is the artifact; the report cites hook offsets.
 
 **Step 3: select the countermeasure combination to evaluate.**
 
@@ -85,7 +85,7 @@ Kernel-callback enumeration needs kernel debugging (windbg) or a driver-inspecti
 
 | Tool | Use | Install |
 |---|---|---|
-| pe-sieve | in-memory hook and injection survey | github.com/hasherezade/pe-sieve |
+| pe-sieve | in-memory hook and injection survey | Windows-side; github.com/hasherezade/pe-sieve, not in the image |
 | SysWhispers3 | syscall stub generation | git clone plus python |
 | API Monitor | dynamic API observation | manual download |
 | windbg plus IDA or Ghidra | static analysis of EDR DLLs and drivers | manual |

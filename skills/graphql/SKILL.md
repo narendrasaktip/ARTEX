@@ -61,8 +61,8 @@ curl -sS -X POST "$URL" -H 'content-type: application/json' \
 | Tool | Use | Notes |
 |---|---|---|
 | curl + jq | everything | always available, no dependency |
-| graphql-cop | common misconfig sweep | pip; verify before use |
-| clairvoyance | schema recovery when introspection is off | slow, use only if suggestions stall |
+| graphql-cop | common misconfig sweep | **not in image**: `pip3 install --break-system-packages graphql-cop` |
+| clairvoyance | schema recovery when introspection is off | **not in image**: `pip3 install --break-system-packages clairvoyance`; slow, use only if suggestions stall |
 
 ## Completion self-check
 

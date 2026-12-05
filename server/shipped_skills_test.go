@@ -8,6 +8,7 @@ import (
 
 	"github.com/Autumn-27/norma/skill"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -170,5 +171,68 @@ func TestShippedSkillMCPLinksResolve(t *testing.T) {
 				t.Errorf("skill %s declares mcps: %s but it has no default agent visibility", sk.Name, srv)
 			}
 		}
+	}
+}
+
+// The worker prompt must carry the flag-correction gotchas: the model was
+// inventing flags from older tool versions and retrying the same wrong one
+// (amass `-o`, `amass dir`, bbot `--rate-limit`), with no `-h` rule to stop it.
+func TestWorkerPromptCarriesToolFlagGotchas(t *testing.T) {
+	tmpl := agent.BuiltinPromptSeeds()["worker"]
+	if tmpl == "" {
+		t.Fatal("no worker prompt seed")
+	}
+	for _, marker := range []string{
+		"<tool> <subcommand> -h",
+		`amass v5 has no "dir" subcommand`,
+		"-oA out",
+		"-norecursive",
+		"bbot has no --rate-limit",
+		"web.http_rate_limit",
+		"web.spider_distance",
+	} {
+		if !strings.Contains(tmpl, marker) {
+			t.Errorf("worker prompt lost tool-flag gotcha marker %q", marker)
+		}
+	}
+}
+
+// The amass skill must document the v5 surface that every older guide gets
+// wrong, and must not reintroduce the rejected flags as if they worked.
+func TestAmassSkillDocumentsV5Surface(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "skills", "amass-recon", "SKILL.md"))
+	if err != nil {
+		t.Fatalf("read amass skill: %v", err)
+	}
+	body := string(raw)
+	for _, marker := range []string{
+		"amass enum",
+		"-oA",
+		"-norecursive",
+		"no `dir` subcommand",
+	} {
+		if !strings.Contains(body, marker) {
+			t.Errorf("amass skill missing %q", marker)
+		}
+	}
+	if strings.Contains(body, "amass dir -d") {
+		t.Error("amass skill still shows `amass dir` as a working subcommand")
+	}
+}
+
+// The bbot skill must name the real config keys, not the invented ones.
+func TestBbotSkillNamesRealConfigKeys(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "skills", "bbot-recon", "SKILL.md"))
+	if err != nil {
+		t.Fatalf("read bbot skill: %v", err)
+	}
+	body := string(raw)
+	for _, marker := range []string{"web.spider_distance", "web.spider_depth", "web.http_rate_limit"} {
+		if !strings.Contains(body, marker) {
+			t.Errorf("bbot skill missing real config key %q", marker)
+		}
+	}
+	if strings.Contains(body, "-c spider_distance") {
+		t.Error("bbot skill still uses the bare spider_distance key")
 	}
 }

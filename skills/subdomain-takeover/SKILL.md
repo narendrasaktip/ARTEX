@@ -50,9 +50,9 @@ A 404 alone is not a takeover — the provider must also let you claim that exac
 
 ## Phase 3: verify the claim is possible
 
-- S3: the bucket name must be free (`aws s3api head-bucket --bucket name` → 404)
+- S3: the bucket name must be free — `curl -s -o /dev/null -w '%{http_code}' https://name.s3.amazonaws.com/` returns 404 when unclaimed (the `aws` CLI is not in the image)
 - GitHub Pages: create a repo, add the CNAME, confirm the claim prompt
-- Heroku: `heroku apps:create <name>` succeeds
+- Heroku: `heroku apps:create <name>` succeeds (the `heroku` CLI is not in the image — the dashboard create form is equivalent)
 - Azure: the app name must be available in the region
 
 ## Phase 4: claim and prove

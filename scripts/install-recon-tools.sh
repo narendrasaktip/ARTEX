@@ -39,6 +39,13 @@ CDNCHECK_SHA256_ARM64="${CDNCHECK_SHA256_ARM64:-0160e28ddd88ae631485fbb4790fbbc0
 DALFOX_VERSION="${DALFOX_VERSION:-v3.2.4}"
 DALFOX_SHA256_AMD64="${DALFOX_SHA256_AMD64:-c11cfd2f8261973f0a2a2a1eba5a147ce77712a29acfa6343f9847fb8bb7eca2}"
 DALFOX_SHA256_ARM64="${DALFOX_SHA256_ARM64:-fd56b0b7da2d06868cd73b504f41d21314629feffcd5bdc97718db1c9dd2fa70}"
+# feroxbuster asset names are arch-first and the archive type differs per arch.
+FEROXBUSTER_VERSION="${FEROXBUSTER_VERSION:-v2.14.0}"
+FEROXBUSTER_SHA256_AMD64="${FEROXBUSTER_SHA256_AMD64:-3ab2cefdb03af090bcf11c4b82bd85a7e8a2b4439237ac06993568eade28ee96}"
+FEROXBUSTER_SHA256_ARM64="${FEROXBUSTER_SHA256_ARM64:-8b3c30a2baf249963331ac1f9417e44eeadc00774b127e2452786a4f32a9a7ea}"
+# assetfinder publishes amd64-only tarballs, so it is built from source with the
+# golang-go already in this stage: arch-agnostic and still version-pinned.
+ASSETFINDER_VERSION="${ASSETFINDER_VERSION:-v0.1.1}"
 AMASS_VERSION="${AMASS_VERSION:-v5.1.3}"
 AMASS_SHA256_AMD64="${AMASS_SHA256_AMD64:-4c12b725e4ce4981ece93a5e1566bd7391be1f349468856a79d31a43012ae201}"
 AMASS_SHA256_ARM64="${AMASS_SHA256_ARM64:-02316f4e5703420cd86890c3c61f6d56ed10277d2bfea076d4e5cfd1a6b6099a}"
@@ -107,7 +114,8 @@ apt-get update && apt-get install -y --no-install-recommends \
 set -eux; \
     case "${TARGETARCH:-amd64}" in \
       amd64) PD_ARCH=amd64; FFUF_ARCH=amd64; DALFOX_ARCH=x86_64; \
-             NUCLEI_SUM="$NUCLEI_SHA256_AMD64"; HTTPX_SUM="$HTTPX_SHA256_AMD64"; \
+      FEROXBUSTER_ARCH=x86_64; FEROXBUSTER_EXT=tar.gz; FEROXBUSTER_SUM="$FEROXBUSTER_SHA256_AMD64"; \
+      NUCLEI_SUM="$NUCLEI_SHA256_AMD64"; HTTPX_SUM="$HTTPX_SHA256_AMD64"; \
              SUBFINDER_SUM="$SUBFINDER_SHA256_AMD64"; KATANA_SUM="$KATANA_SHA256_AMD64"; \
              FFUF_SUM="$FFUF_SHA256_AMD64"; DALFOX_SUM="$DALFOX_SHA256_AMD64"; \
              DNSX_SUM="$DNSX_SHA256_AMD64"; NAABU_SUM="$NAABU_SHA256_AMD64"; \
@@ -117,7 +125,8 @@ set -eux; \
              SUBJACK_SUM="$SUBJACK_SHA256_AMD64"; LINPEAS_SUM="$LINPEAS_SHA256_AMD64"; \
              PWSH_ARCH=x64; PWSH_SUM="$PWSH_SHA256_X64" ;; \
       arm64) PD_ARCH=arm64; FFUF_ARCH=arm64; DALFOX_ARCH=aarch64; \
-             NUCLEI_SUM="$NUCLEI_SHA256_ARM64"; HTTPX_SUM="$HTTPX_SHA256_ARM64"; \
+      FEROXBUSTER_ARCH=aarch64; FEROXBUSTER_EXT=zip; FEROXBUSTER_SUM="$FEROXBUSTER_SHA256_ARM64"; \
+      NUCLEI_SUM="$NUCLEI_SHA256_ARM64"; HTTPX_SUM="$HTTPX_SHA256_ARM64"; \
              SUBFINDER_SUM="$SUBFINDER_SHA256_ARM64"; KATANA_SUM="$KATANA_SHA256_ARM64"; \
              FFUF_SUM="$FFUF_SHA256_ARM64"; DALFOX_SUM="$DALFOX_SHA256_ARM64"; \
              DNSX_SUM="$DNSX_SHA256_ARM64"; NAABU_SUM="$NAABU_SHA256_ARM64"; \
@@ -162,6 +171,10 @@ set -eux; \
       "ffuf_${FFUF_VERSION#v}_linux_${FFUF_ARCH}.tar.gz" "$FFUF_SUM" ffuf; \
     fetch "$gh/hahwul/dalfox/releases/download/$DALFOX_VERSION" \
       "dalfox-${DALFOX_VERSION}-linux-${DALFOX_ARCH}-musl.tar.gz" "$DALFOX_SUM" dalfox; \
+    fetch "$gh/epi052/feroxbuster/releases/download/$FEROXBUSTER_VERSION" \
+      "${FEROXBUSTER_ARCH}-linux-feroxbuster.${FEROXBUSTER_EXT}" "$FEROXBUSTER_SUM" feroxbuster; \
+    GOBIN=/out go install "github.com/tomnomnom/assetfinder@$ASSETFINDER_VERSION"; \
+    [ -x /out/assetfinder ] || { echo "assetfinder build failed" >&2; exit 1; }; \
     git clone --quiet --depth 1 --branch "$SQLMAP_VERSION" https://github.com/sqlmapproject/sqlmap /opt/sqlmap; \
     commit="$(git -C /opt/sqlmap rev-parse HEAD)"; \
     if [ "$commit" != "$SQLMAP_COMMIT" ]; then echo "sqlmap commit mismatch: want $SQLMAP_COMMIT got $commit" >&2; exit 1; fi; \
@@ -434,7 +447,8 @@ set -eux; \
     python3 -m venv /opt/pytools; \
     /opt/pytools/bin/pip install --no-cache-dir -q \
       requests beautifulsoup4 pycryptodomex ldap3 pyyaml dnspython pysocks "impacket==$IMPACKET_VERSION" \
-    "pypykatz==$PYPYKATZ_VERSION" "lsassy==$LSASSY_VERSION"; \
+    "pypykatz==$PYPYKATZ_VERSION" "lsassy==$LSASSY_VERSION" \
+      termcolor cprint ratelimit; \
     # impacket ships its console scripts as .data/scripts/*.py, which pip drops in
     # the venv bin. Wrap every one out to /out by bare name. Generic loop, not a
     # hardcoded list: impacket adds scripts between releases and a fixed list
@@ -476,6 +490,9 @@ set -eux; \
     printf '#!/bin/sh\nexec /opt/pytools/bin/python /opt/smuggler/smuggler.py "$@"\n' > /out/smuggler; \
     printf '#!/bin/sh\nexec /opt/pytools/bin/python /opt/cloud_enum/cloud_enum.py "$@"\n' > /out/cloud_enum; \
     chmod 0755 /out/gopherus /out/ssrfmap /out/enum4linux-ng /out/jwt_tool /out/sstimap /out/commix /out/smuggler /out/cloud_enum; \
+    # jwt_tool imports ratelimit/termcolor/cprint at module load; a missing one is a
+    # traceback on every invocation, not a warning. Assert the imports, not the file.
+    /opt/pytools/bin/python -c 'import ratelimit, termcolor, cprint' || { echo "jwt_tool deps missing" >&2; exit 1; }; \
     # gitpin strips .git, so poetry-dynamic-versioning cannot read a tag; the
     # bypass var is the documented way to supply the version at build time.
     PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/out POETRY_DYNAMIC_VERSIONING_BYPASS=0.0.0 \

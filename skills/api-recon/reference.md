@@ -1,6 +1,6 @@
 # api-recon — reference manual
 
-Grep recipes, `config.json` templates, and troubleshooting. All greps run against the `js/` directory. For single-line bundles, run `js-beautify` or `sed 's/}/}\n/g'` first; a raw grep with a context window is usually enough.
+Grep recipes, `config.json` templates, and troubleshooting. All greps run against the `js/` directory. For single-line bundles, run `sed 's/}/}\n/g'` first (`js-beautify` is not in the image; `npx js-beautify` works if you can reach npm); a raw grep with a context window is usually enough.
 
 ## Script notes
 

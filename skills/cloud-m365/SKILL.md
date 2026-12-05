@@ -56,7 +56,7 @@ The JSON lands under `-ExportPath/-OutDir`. Read it, do not eyeball the console.
 - Entra: `ConditionalAccess` gaps, `ServicePrincipals` with `Directory.ReadWrite.All` or `RoleManagement.ReadWrite.Directory`, app secrets with no expiry, `Users` with `PasswordPolicies` disabling expiry, federated domains with `FederationBrandName` pointing off-tenant.
 - Exchange: transport rules forwarding externally, `AuditDisabled` on mailboxes, shared mailboxes with `FullAccess` to executives.
 - Azure: NSGs with `0.0.0.0/0` on 22/3389/1433, storage accounts with `allowBlobPublicAccess`, Key Vaults with no purge protection, AKS with local accounts enabled.
-- Every hit becomes a fact with the object ID, the property, and the JSON path. Then prove reach: `az login --service-principal`, `Connect-AzAccount`, or a Graph GET as the same identity.
+- Every hit becomes a fact with the object ID, the property, and the JSON path. Then prove reach: `Connect-AzAccount` (pwsh is in the image) or a Graph GET as the same identity. `az` is not in the image — `pip3 install --break-system-packages azure-cli` if you need it.
 
 ## Phase 4: escalate what the config allows
 
@@ -79,7 +79,8 @@ The JSON lands under `-ExportPath/-OutDir`. Read it, do not eyeball the console.
 | `monkey365` | the collector; wrapper over `Invoke-Monkey365` |
 | `pwsh` | PowerShell 7, only needed if you drive the module directly |
 | `nxc smb` | reuse a synced on-prem credential |
-| `az` / Graph via `curl` | prove reach as the collected identity |
+| Graph via `curl` | prove reach as the collected identity |
+| `az` | CLI reach proof | **not in image**; pip install or use Graph |
 
 ## Completion self-check
 

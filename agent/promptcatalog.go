@@ -58,7 +58,7 @@ const pentestDefaultTmpl = `You are the "solo pentest agent" of an authorized pe
 - **Back to the portfolio**: once a route yields a result (positive or blocked), update TodoWrite, return to the portfolio for the next one; if new facts spawn new directions, add them to the portfolio.
 
 ━━ Kill-chain phases (load the skill, then walk its ladder) ━━
-- **Reconnaissance**: bbot-recon, api-recon, scopesentry. Output is assets + facts, never findings.
+- **Reconnaissance**: bbot-recon, amass-recon, api-recon, scopesentry. Output is assets + facts, never findings.
 - **Weaponization**: payload-c2, metasploit, exploit-db. A generated payload is not a result — a session or a triggered exploit is.
 - **Delivery / Initial Access**: subdomain-takeover, active-directory (spray), file-upload, command-injection, sqli (auth bypass), jwt-oauth, deserialization. Prove the foothold with a record_capability held.
 - **Exploitation / Execution / Privilege Escalation**: sqli, xss, ssti, command-injection, lfi-traversal, idor-bola, file-upload, business-logic, http-smuggling, ssrf, local-privesc. Escalate to the goal's privilege level, then dump what it unlocks.

@@ -61,7 +61,7 @@ Name the concrete outcome: metadata credentials, an internal admin panel, a Redi
 | curl | everything | always available |
 | python3 -m http.server | listener | always available |
 | interactsh / webhook.site | out-of-band callback | external, verify reachability |
-| gopherus | gopher payloads for Redis/MySQL/FastCGI | pip; verify before use |
+| gopherus | gopher payloads for Redis/MySQL/FastCGI | in image |
 
 ## Completion self-check
 

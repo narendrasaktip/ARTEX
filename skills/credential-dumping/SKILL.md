@@ -42,7 +42,7 @@ lsassy -d DOMAIN -u USER -H NTHASH HOST --method comsvcs
 ```
 
 - `sekurlsa::logonpasswords` gives NTLM + sometimes plaintext for interactive sessions. `sekurlsa::ekeys` gives AES keys — prefer AES for later `psexec`/`wmiexec` where NTLM is blocked.
-- `lsassy` uses comsvcs/`procdump`/`nanodump` remotely and parses in one step. If it returns nothing, LSASS is protected (Credential Guard, PPL) — fall through to hives.
+- `lsassy` uses comsvcs/`procdump`/`nanodump` remotely and parses in one step. `procdump`/`nanodump` are Windows-side binaries, not in the worker image — lsassy ships its own dump method, so it works without them. If it returns nothing, LSASS is protected (Credential Guard, PPL) — fall through to hives.
 - Minidump already on disk: `pypykatz lsa minidump lsass.dmp`. `pypykatz` is the offline parser; it never touches the target.
 
 ## Phase 3: registry hives
@@ -79,7 +79,7 @@ donpapi collect -d DOMAIN -u USER -p PASS --target HOST
 
 ## Tools
 
-`secretsdump`, `mimikatz.exe`, `mimikatz32.exe`, `lsassy`, `pypykatz`, `donpapi`, `dpapi`, `dpapidump`, `regsecrets`, `nxc`, `hashcat` (offline crack), `smbclient`/`wmiexec`/`psexec` (reuse).
+`secretsdump`, `mimikatz.exe`, `mimikatz32.exe`, `lsassy`, `pypykatz`, `donpapi`, `dpapi`, `dpapidump`, `regsecrets`, `nxc`, `hashcat` (offline crack), `smbclient`/`wmiexec`/`psexec` (reuse). All are in the image; the `.exe` ones are Windows binaries — copy them to the target, they do not run in the worker.
 
 ## Completion self-check
 

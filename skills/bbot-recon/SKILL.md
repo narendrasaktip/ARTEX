@@ -85,9 +85,22 @@ program's egress allowlist. One scan per intent, named after it
 
 Rate control: fewer modules per scan; `--exclude-cdn` to skip CDN/WAF
 backends; identify yourself when the program asks for it
-(`--user-agent "..."`); cap the spider with `-c spider_distance=1
-spider_depth=2` on sensitive programs. When in doubt, split into two passive
-scans rather than one broad active scan.
+(`--user-agent "..."`); cap the spider with `-c web.spider_distance=1
+web.spider_depth=2` on sensitive programs. Global rate is
+`-c web.http_rate_limit=5` — there is no `--rate-limit` flag. When in doubt,
+split into two passive scans rather than one broad active scan.
+
+Flags that do not exist: `--rate-limit`, `--max-rate`, `--max-threads`,
+`--timeout`, `--modules`, `--error-log`. `-m` selects modules, `-em` excludes
+them, `-l` lists them. `-f` takes flags, `-lf` lists them, `-lp` lists presets.
+`-S/--silent` exists.
+
+**An unknown argument prints `error: unrecognized arguments` and still exits
+0.** Never treat exit 0 as proof the invocation was valid — read stderr.
+
+`-c` keys are validated only for modules you actually enabled: a wrong key on a
+non-enabled module passes silently with exit 0, so a clean exit proves nothing.
+Run `bbot -l` to list real module names before `-m`.
 
 ## Ingestion
 

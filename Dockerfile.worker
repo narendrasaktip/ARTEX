@@ -65,7 +65,7 @@ RUN set -eux; \
     ln -sf "$tssl" /usr/local/bin/testssl; \
     ln -sf "$tssl" /usr/local/bin/testssl.sh; \
     test "$(nuclei -tl -silent -duc | wc -l)" -gt 10000; \
-    for b in curl nmap nuclei httpx subfinder katana amass ffuf dalfox sqlmap whatweb wapiti fierce \
+    for b in curl nmap nuclei httpx subfinder katana amass assetfinder ffuf feroxbuster dalfox sqlmap whatweb wapiti fierce \
              wafw00f hydra john socat masscan dirb crunch proxychains4 sshpass gobuster \
              wfuzz sslscan testssl dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun python3 jq node npm playwright searchsploit \
              hashcat xxd binwalk checksec apktool mitmproxy java ruby gcc make pipx unzip \

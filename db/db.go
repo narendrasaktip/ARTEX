@@ -442,8 +442,9 @@ var builtinSkillVisibility = map[string][]string{
 	// recon: the worker and the solo agent run it, the planner plans it, the
 	// scope_hygiene agent prunes the asset graph it produces, the exploit agent
 	// re-recons a target before it hits it, mainagent names it in hints.
-	"api-recon":  {"pentest", "worker", "planner", "mainagent", "exploit", "scope_hygiene"},
-	"bbot-recon": {"pentest", "worker", "planner", "mainagent", "exploit", "scope_hygiene"},
+	"api-recon":   {"pentest", "worker", "planner", "mainagent", "exploit", "scope_hygiene"},
+	"bbot-recon":  {"pentest", "worker", "planner", "mainagent", "exploit", "scope_hygiene"},
+	"amass-recon": {"pentest", "worker", "planner", "mainagent", "exploit", "scope_hygiene"},
 	// per-class web exploitation: worker runs the probes, pentest agent plans
 	// them, exploit agent drives the ones that need a session, retester
 	// re-verifies with the same technique, triage judges the claim, reporter

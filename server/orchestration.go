@@ -673,6 +673,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.reseedWorkerPrompt()            // worker prompt: adds the evidence bar for negative conclusions (one-time)
 	s.reseedWorkerPromptToolGotchas() // worker prompt: tool gotchas (dalfox flags, WebFetch vs .js, grep exit 1, DSL, spill, pip) + no-sleep lease rule (one-time)
 	s.reseedWorkerPromptToolPaths()   // worker prompt: nuclei template dir + bbot relative -o (one-time)
+	s.reseedWorkerPromptToolFlags()   // worker prompt: -h before re-guessing + amass v5 / bbot flag corrections (one-time)
 	s.reseedWorkerPromptWebSearch()   // worker prompt: web_search usage rules (one-time)
 	s.seedReporterAgent()             // seeds the "report writer" agent + tool bindings + finding trigger (one-time)
 	s.seedTriageAgent()               // seeds the "finding triage" agent: real/duplicate/noise verdict + severity (one-time)
@@ -1107,6 +1108,35 @@ func (s *Server) reseedWorkerPromptToolPaths() {
 		return
 	}
 	log.Printf("[prompts] worker prompt: appended new default version (nuclei template dir + bbot relative -o, one-time)")
+}
+
+// reseedWorkerPromptToolFlags refreshes the worker prompt to the current code
+// default after the gotchas block gained the "run -h before re-guessing" rule
+// plus the amass v5 and bbot flag corrections. The model was inventing flags
+// from older versions and retrying the same wrong one; amass had no doc
+// surface at all. Same one-time flag guard as the others.
+func (s *Server) reseedWorkerPromptToolFlags() {
+	const flag = "worker_prompt_tool_flags_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	defer func() { _ = s.m.pg.SetSetting(flag, "true") }()
+	a, err := s.m.pg.GetAgentByKey("worker")
+	if err != nil || a == nil {
+		return
+	}
+	tmpl := agent.BuiltinPromptSeeds()["worker"]
+	if tmpl == "" {
+		return
+	}
+	if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
+		return
+	}
+	if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
+		log.Printf("[prompts] failed to refresh worker prompt to the tool-flags default: %v", err)
+		return
+	}
+	log.Printf("[prompts] worker prompt: appended new default version (-h before re-guessing, amass v5 + bbot flag corrections, one-time)")
 }
 
 // reseedWorkerPromptWebSearch appends the web_search usage block to the worker

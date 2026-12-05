@@ -21,7 +21,8 @@ Attribution: adapted from the `api-security` playbook of [zhaoxuya520/reverse-sk
 ### Phase 1: discovery (handoff from api-recon)
 
 - Spec sources: `/swagger.json`, `/openapi.json`, `/api-docs`, `/graphql`, JS bundles, robots.txt.
-- Undocumented path brute force: ffuf or kiterunner with API wordlists.
+- Undocumented path brute force: ffuf with API wordlists (kiterunner is not in
+  the worker image; do not call it).
 - GraphQL introspection, three tiers: the full introspection query; a trimmed query if the full one is blocked; minimal `__schema { types { name } }` as the last probe.
 
 ### Phase 2: authentication
@@ -119,8 +120,8 @@ BFLA, function level:
 | Tool | Use | Notes |
 |---|---|---|
 | curl + jq | request replay and diffing | always available |
-| jwt_tool | JWT attack automation | pip-installable; verify before use |
-| ffuf, kiterunner | endpoint brute force | verify container availability |
+| jwt_tool | JWT attack automation | in image |
+| ffuf | endpoint brute force | in image; kiterunner is not |
 | Burp Autorize, AuthMatrix | two-session authorization diffing | only where a Burp instance exists |
 
 The upstream playbook also names Vespasian, Entropy, Escape DAST, FireTail, and api.sh; treat those as references until verified in this environment, and prefer the manual checklists over unverified tooling.

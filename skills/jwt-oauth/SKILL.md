@@ -62,7 +62,7 @@ For each: replay the forged token against a protected endpoint and capture the 2
 
 | Tool | Use | Notes |
 |---|---|---|
-| jwt_tool | decode, forge, all of the above | pip; verify before use |
+| jwt_tool | decode, forge, all of the above | in image |
 | hashcat -m 16500 | HMAC secret cracking | local only |
 | curl + jq | replay and diff | always available |
 

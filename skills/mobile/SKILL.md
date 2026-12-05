@@ -15,8 +15,8 @@ Companion to `api-security` — the app is a client to the same API, so API find
 
 ## Phase 1: acquire
 
-- Android: `adb shell pm path com.target` then `adb pull`, or download the APK from a mirror. Split APKs: pull every split and merge with `apkeep` or install all splits.
-- iOS: decrypt the IPA on a jailbroken device (`frida-ios-dump`, `bagbak`), or use a decrypted mirror.
+- Android: `adb shell pm path com.target` then `adb pull`, or download the APK from a mirror. Split APKs: pull every split and merge with `apkeep` or install all splits. **adb and apkeep are not in the image** — with no device attached, get the APK from a mirror (apkpure/apkcombo) and merge splits with `unzip` + `apktool` by hand.
+- iOS: decrypt the IPA on a jailbroken device (`frida-ios-dump`, `bagbak`), or use a decrypted mirror. **Neither is in the image** — use a decrypted mirror.
 - Record the version and build number — findings are version-specific.
 
 ## Phase 2: static (Android)
@@ -27,7 +27,7 @@ jadx -d jadx-out app.apk
 ```
 
 - `AndroidManifest.xml`: `android:exported="true"` components, `android:debuggable`, `android:allowBackup`, `usesCleartextTraffic`, deep-link `intent-filter`s, custom permissions with weak `protectionLevel`.
-- Exported activities/services/receivers/providers → `adb shell am start -n pkg/.Act`, `am startservice`, `content query --uri content://...`.
+- Exported activities/services/receivers/providers → `adb shell am start -n pkg/.Act`, `am startservice`, `content query --uri content://...` (no adb in the image — run these on a host that has it, or drive the component over its deep link with `curl`).
 - Secrets: grep the decompiled tree and `res/values/strings.xml` for `api_key`, `secret`, `token`, `firebase`, `AWS`, `-----BEGIN`. Firebase URLs → try `/.json` unauthenticated.
 - Storage: `SharedPreferences` XML, SQLite DBs, external storage writes, logs.
 - Network config: `network_security_config.xml` — user-CA trust, cleartext domains, pin sets.
@@ -35,9 +35,9 @@ jadx -d jadx-out app.apk
 ## Phase 3: static (iOS)
 
 - `Info.plist`: `NSAppTransportSecurity` exceptions, URL schemes, `UIFileSharingEnabled`.
-- Binary: `class-dump`/`nm` for symbols, `strings` for endpoints and keys.
+- Binary: `nm` for symbols, `strings` for endpoints and keys (`class-dump` is not in the image; `nm` covers the symbol table).
 - Keychain access groups, `NSUserDefaults` contents, files in the app container.
-- `otool -L` for linked frameworks; a jailbreak-detection library is a hint at what to bypass.
+- Linked frameworks: `otool -L` is not in the image — grep the Mach-O load commands with `strings -a` for `/System/Library/Frameworks/` and dylib names; a jailbreak-detection library is a hint at what to bypass.
 
 ## Phase 4: interception
 
@@ -49,24 +49,25 @@ jadx -d jadx-out app.apk
 
 - Frida: `frida -U -f com.target -l unpinning.js --no-pause`. Universal scripts cover OkHttp `CertificatePinner`, TrustManager, and NSURLSession.
 - Objection: `objection -g com.target explore` then `android sslpinning disable`.
-- If Frida is detected: rename the frida-server binary, use a gadget, or patch the APK (`apk-mitm`) and re-sign.
+- If Frida is detected: rename the frida-server binary, use a gadget, or patch the APK by hand (`apk-mitm` and `apksigner` are not in the image: `apktool d`, edit `network_security_config.xml` to trust user CAs, `apktool b`, then sign on a host that has `apksigner` — an unsigned rebuild will not install).
 - Confirm the bypass by seeing decrypted requests, not by the script printing "success".
 
 ## Phase 6: dynamic
 
 - `frida-trace` on crypto and network APIs to see plaintext before encryption.
 - Hook auth checks: `isLoggedIn`, `isPremium`, root/jailbreak detection.
-- Deep links: `adb shell am start -a android.intent.action.VIEW -d "scheme://..."` — test for open redirect and token leakage.
+- Deep links: `adb shell am start -a android.intent.action.VIEW -d "scheme://..."` — test for open redirect and token leakage. No adb in the image: read the `intent-filter` data schemes out of the manifest and drive them with `curl`/the browser instead.
 - Task hijacking (Android): `taskAffinity` + `launchMode` on the exported launcher activity.
 
 ## Tools
 
 | Tool | Use | Notes |
 |---|---|---|
-| apktool, jadx | decompile | local |
-| adb | device control | local |
-| frida, objection | hooks, unpinning | needs root/jailbreak |
-| apk-mitm | static pin patch | node |
+| apktool, jadx | decompile | in image |
+| frida, objection | hooks, unpinning | in image; needs root/jailbreak |
+| nm, strings | iOS symbols, endpoints | in image |
+| adb | device control | **not in image** |
+| apkeep, frida-ios-dump, bagbak, class-dump, otool, apk-mitm | acquire, iOS static, pin patch | **not in image**; workarounds inline above |
 | mitmproxy / Burp | interception | local |
 
 ## Completion self-check
