@@ -86,14 +86,14 @@ LABEL org.opencontainers.image.title="ARTEX" \
       org.opencontainers.image.revision="${ARTEX_REVISION}"
 # Common tools: ripgrep / curl / vim, plus a set of recon staples (add/remove as needed).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates ripgrep curl wget vim git jq unzip xz-utils \
+    ca-certificates ripgrep curl wget vim git jq unzip xz-utils which \
     dnsutils iputils-ping netcat-openbsd inetutils-telnet whois nmap \
     arp-scan arping fping iproute2 netdiscover net-tools nfs-common \
     python3-impacket python3-paramiko python3-scapy rpcbind sqlite3 xxd \
     hashcat hydra john ncrack openssh-client ssh-audit sshpass \
     binutils file openssl binwalk checksec apktool mitmproxy \
     default-jre-headless ruby ruby-dev gcc make python3-venv pipx \
-    python3.11 libicu72 libssl3 \
+    python3.11 libicu72 libssl3 libssl-dev p7zip-full \
     && rm -rf /var/lib/apt/lists/*
 # Python packages needed by agent-generated scripts
 RUN pip install --no-cache-dir --break-system-packages \
@@ -240,6 +240,13 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright
 # layer that ran a 50 GB disk out of space. Disabled, bbot resolves them from
 # PATH. gowitness needs a chrome on PATH, so the playwright chromium installed
 # above is linked in.
+#
+# `disable` only short-circuits the per-module loop; install_core_deps() still
+# runs and always logs "Installing Ansible Community General Collection" on a
+# cache miss (the build-time cache is always empty). So the guard greps only
+# ERRR|CRITICAL. libssl-dev and p7zip-full above satisfy the openssl_dev_headers
+# and 7z core deps so ansible skips its apt playbook entirely, and every module
+# dep_pip is in the lock.
 ARG BBOT_VERSION=3.0.2
 COPY requirements-bbot.lock /tmp/requirements-bbot.lock
 RUN set -eux; \
@@ -256,7 +263,7 @@ RUN set -eux; \
     ln -sf "$chrome" /usr/local/bin/chromium; \
     bbot --version >/dev/null; \
     bbot --dry-run -t example.com -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness,retirejs --no-color >/tmp/bbot-dry.log 2>&1 || true; \
-    ! grep -qE "Installing|ERRR|CRITICAL" /tmp/bbot-dry.log || { cat /tmp/bbot-dry.log; exit 1; }
+    ! grep -qE "ERRR|CRITICAL" /tmp/bbot-dry.log || { cat /tmp/bbot-dry.log; exit 1; }
 WORKDIR /app
 # A passwd and group entry for the agent executor (the default -exec-uid and
 # -exec-gid, 10001). Agent processes and stdio MCP servers run as that uid, and
