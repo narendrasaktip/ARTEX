@@ -614,7 +614,10 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 				"Memory":      int64(2 << 30),
 				"NanoCpus":    int64(2_000_000_000),
 				"Tmpfs": map[string]string{
-					"/tmp":       "rw,noexec,nosuid,size=512m",
+					// msfconsole unpacks its framework and writes payloads under
+					// $HOME/.msf4; 512m is not enough for a full session. tmpfs
+					// pages count against the 2g Memory limit, so stay under it.
+					"/tmp":       "rw,noexec,nosuid,size=1g",
 					"/home/exec": fmt.Sprintf("rw,nosuid,size=128m,uid=%d,gid=%d,mode=0700", WorkerUID, WorkerGID),
 				},
 				"Binds": []string{
