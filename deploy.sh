@@ -227,7 +227,10 @@ docker run --rm --entrypoint sh artex-worker:local -c '
     for b in msfconsole msfvenom kerbrute; do
       command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }
     done
-    HOME=/tmp msfconsole --version >/dev/null
+    # HOME=/tmp is root-owned in the image and the container runs as 10001, so
+    # msfconsole cannot write /tmp/.msf4. /home/exec is the runtime HOME and is
+    # chowned to 10001.
+    HOME=/home/exec msfconsole --version >/dev/null
   fi
   node -e "require(\"puppeteer-core\")"
   python3 -c "import aiohttp"
@@ -288,7 +291,9 @@ deploy_started=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
 docker compose up -d
 
 for _ in {1..30}; do
-  if curl --fail --silent --show-error http://127.0.0.1:8787/api/health >/dev/null; then
+  # --show-error is off: the first attempts hit a socket that is not listening
+  # yet and print "Connection reset by peer" / "Empty reply from server".
+  if curl --fail --silent http://127.0.0.1:8787/api/health >/dev/null 2>&1; then
     if ((!IP_MODE)); then
       systemctl enable --now caddy
       systemctl reload caddy
