@@ -39,14 +39,19 @@ type Pool struct {
 	dialer    *net.Dialer
 }
 
-// Parse splits a comma-separated proxy list and validates every entry
-// (http/https/socks5, host required). An empty input is an error.
+// Parse splits a proxy list (comma or newline separated) and validates every
+// entry (http/https/socks5, host required). A scheme-less entry such as
+// user:pass@host:port defaults to http:// — that is the shape proxy vendors
+// hand out. An empty input is an error.
 func Parse(raw string) ([]*url.URL, error) {
 	var out []*url.URL
-	for _, part := range strings.Split(raw, ",") {
+	for _, part := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' }) {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
+		}
+		if !strings.Contains(part, "://") {
+			part = "http://" + strings.TrimPrefix(part, "//")
 		}
 		u, err := url.Parse(part)
 		if err != nil {
@@ -54,12 +59,10 @@ func Parse(raw string) ([]*url.URL, error) {
 		}
 		switch u.Scheme {
 		case "http", "https", "socks5":
-		case "":
-			return nil, fmt.Errorf("proxy %q is missing a scheme (use http://, https://, or socks5://)", part)
 		default:
 			return nil, fmt.Errorf("unsupported proxy scheme %q (use http, https, or socks5)", u.Scheme)
 		}
-		if u.Host == "" {
+		if u.Hostname() == "" {
 			return nil, fmt.Errorf("proxy %q is missing a host", part)
 		}
 		out = append(out, u)
@@ -68,6 +71,20 @@ func Parse(raw string) ([]*url.URL, error) {
 		return nil, errors.New("empty proxy list")
 	}
 	return out, nil
+}
+
+// Normalize parses raw and returns the canonical comma-separated form, so a
+// newline-pasted list can be stored in one setting value.
+func Normalize(raw string) (string, error) {
+	urls, err := Parse(raw)
+	if err != nil {
+		return "", err
+	}
+	parts := make([]string, len(urls))
+	for i, u := range urls {
+		parts[i] = u.String()
+	}
+	return strings.Join(parts, ","), nil
 }
 
 // New builds a pool. sticky is how long one upstream stays selected before the
@@ -157,6 +174,15 @@ func (p *Pool) Dial(ctx context.Context, network, addr string) (net.Conn, error)
 		p.markFailed(u)
 	}
 	return nil, fmt.Errorf("all upstream proxies failed: %w", lastErr)
+}
+
+// DialOne opens one connection to addr through exactly this upstream, for
+// per-entry testing. Safe on a zero Pool.
+func (p *Pool) DialOne(ctx context.Context, u *url.URL, addr string) (net.Conn, error) {
+	if p.dialer == nil {
+		p.dialer = &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
+	}
+	return p.dialOne(ctx, u, addr)
 }
 
 func (p *Pool) dialOne(ctx context.Context, u *url.URL, addr string) (net.Conn, error) {

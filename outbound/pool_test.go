@@ -15,12 +15,32 @@ func TestParseRejectsBadEntries(t *testing.T) {
 	if _, err := Parse(" "); err == nil {
 		t.Fatal("empty list should fail")
 	}
-	if _, err := Parse("10.0.0.1:8080"); err == nil {
-		t.Fatal("missing scheme should fail")
+	if _, err := Parse("ftp://a:1"); err == nil {
+		t.Fatal("unsupported scheme should fail")
+	}
+	if _, err := Parse("http://:1"); err == nil {
+		t.Fatal("missing host should fail")
 	}
 	urls, err := Parse("http://a:1, socks5://b:2")
 	if err != nil || len(urls) != 2 {
 		t.Fatalf("urls=%v err=%v", urls, err)
+	}
+}
+
+// A vendor list is scheme-less and newline separated; both must be accepted and
+// normalized to one comma-separated line.
+func TestParseAcceptsVendorList(t *testing.T) {
+	raw := "u:p@1.2.3.4:3129\nu:p@5.6.7.8:3129\n"
+	urls, err := Parse(raw)
+	if err != nil || len(urls) != 2 {
+		t.Fatalf("urls=%v err=%v", urls, err)
+	}
+	if urls[0].Scheme != "http" || urls[0].Host != "1.2.3.4:3129" {
+		t.Fatalf("scheme-less entry not defaulted to http: %v", urls[0])
+	}
+	norm, err := Normalize(raw)
+	if err != nil || norm != "http://u:p@1.2.3.4:3129,http://u:p@5.6.7.8:3129" {
+		t.Fatalf("normalize = %q, %v", norm, err)
 	}
 }
 

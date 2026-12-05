@@ -252,6 +252,9 @@ func TestEnginePauseKillSwitchKillsEscapedDaemonsAndStopsEgress(t *testing.T) {
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Skip("curl not installed")
 	}
+	if _, err := exec.LookPath("setsid"); err != nil {
+		t.Skip("setsid not installed (macOS)")
+	}
 	enableLocalKillSubreaper()
 
 	cases := []struct {

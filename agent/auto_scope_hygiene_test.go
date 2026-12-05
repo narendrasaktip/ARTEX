@@ -9,9 +9,10 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-// TestTaskScopeLabelIsHonest pins the task_scope wording while the RoE is not
-// back: the tool text and the goals tail call it coverage scope, not enforced, and
-// no longer claim an authorization boundary.
+// TestTaskScopeLabelIsHonest pins the task_scope wording: the tool text and the
+// goals tail both carry taskScopeLabel, and neither claims an authorization
+// boundary (the row is a coverage denominator AND an egress allowlist entry, not
+// a signed RoE).
 func TestTaskScopeLabelIsHonest(t *testing.T) {
 	texts := map[string]string{
 		"add_task_scope": NewToolSet(nil, "").addTaskScope().Description(),

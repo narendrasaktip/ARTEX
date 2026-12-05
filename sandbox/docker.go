@@ -428,8 +428,20 @@ func (b *DockerBackend) hostTrafficCADir(ctx context.Context) string {
 	return filepath.Join(filepath.Dir(b.resolveHostWorkspaceRoot(ctx)), "traffic", "_ca")
 }
 
+// hostSpillDir is the task's command-output spill directory on the host. The
+// server writes oversized tool output there and the worker prompt tells the agent
+// to read it back with Bash, so the worker needs it mounted at the same panel
+// path. Without the mount every spill read is "No such file or directory".
+func (b *DockerBackend) hostSpillDir(ctx context.Context, taskID string) string {
+	return filepath.Join(filepath.Dir(b.resolveHostWorkspaceRoot(ctx)), "spill", "tasks", taskID)
+}
+
 func (b *DockerBackend) localTaskDir(taskID string) string {
 	return filepath.Join(b.cfg.WorkspaceRoot, taskID)
+}
+
+func (b *DockerBackend) localSpillDir(taskID string) string {
+	return filepath.Join(filepath.Dir(b.cfg.WorkspaceRoot), "spill", "tasks", taskID)
 }
 
 func (b *DockerBackend) hostAuditDir(ctx context.Context, taskID string) string {
@@ -440,15 +452,15 @@ func (b *DockerBackend) localAuditDir(taskID string) string {
 	return filepath.Join(b.cfg.AuditRoot, taskID)
 }
 
-func scopeFingerprint(domains, cidrs []string) string {
+func scopeFingerprint(domains, cidrs []string, upstreams string) string {
 	d := append([]string(nil), domains...)
 	c := append([]string(nil), cidrs...)
 	sort.Strings(d)
 	sort.Strings(c)
-	return strings.Join(d, ",") + "|" + strings.Join(c, ",")
+	return strings.Join(d, ",") + "|" + strings.Join(c, ",") + "|" + upstreams
 }
 
-func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDomains, scopeCIDRs []string) (*taskContainers, error) {
+func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDomains, scopeCIDRs []string, upstreams string) (*taskContainers, error) {
 	b.mu.Lock()
 	tc := b.tasks[taskID]
 	if tc == nil {
@@ -470,7 +482,7 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 	tc.netName = netName
 	proxyName := "artex-egress-" + taskID
 	workerName := "artex-worker-" + taskID
-	sh := scopeFingerprint(scopeDomains, scopeCIDRs)
+	sh := scopeFingerprint(scopeDomains, scopeCIDRs, upstreams)
 
 	if tc.scopeHash == sh {
 		proxyOK := tc.proxyID != "" && b.startContainer(ctx, tc.proxyID) == nil
@@ -502,6 +514,16 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 	} else {
 		_ = os.Chown(localAudit, WorkerUID, WorkerGID)
 	}
+	// Spill directory: the server writes oversized tool output here as root and
+	// the worker reads it back as the executor, so it must exist before the bind
+	// mount (Docker would otherwise create it root:root 0755, which is readable
+	// but not writable by the executor group).
+	localSpill := b.localSpillDir(taskID)
+	if err := os.MkdirAll(localSpill, 0o775); err != nil {
+		log.Printf("[runner] mkdir spill %s: %v", localSpill, err)
+	} else {
+		_ = os.Chown(localSpill, 0, WorkerGID)
+	}
 
 	// Ensure per-task internal network (no direct egress) and shared egress-net for the proxy.
 	if err := b.ensureNetwork(ctx, netName, true, taskID); err != nil {
@@ -526,13 +548,19 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 		if b.cfg.EgressUserAgent != "" {
 			proxyEnv = append(proxyEnv, "ARTEX_EGRESS_USER_AGENT="+b.cfg.EgressUserAgent)
 		}
-		if b.cfg.EgressUpstreams != "" {
+		// Per-task list (the panel's global proxy setting) wins over the static
+		// runner env, so a proxy entered in the UI reaches the workers.
+		upstreams := upstreams
+		if upstreams == "" {
+			upstreams = b.cfg.EgressUpstreams
+		}
+		if upstreams != "" {
 			rotate := b.cfg.EgressRotateSecs
 			if rotate <= 0 {
 				rotate = 120
 			}
 			proxyEnv = append(proxyEnv,
-				"ARTEX_EGRESS_UPSTREAMS="+b.cfg.EgressUpstreams,
+				"ARTEX_EGRESS_UPSTREAMS="+upstreams,
 				fmt.Sprintf("ARTEX_EGRESS_ROTATE_SECONDS=%d", rotate))
 		}
 		proxySpec := map[string]any{
@@ -628,6 +656,10 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 					// curl/requests read the CA through CURL_CA_BUNDLE at the panel
 					// path; without the mount every HTTPS call dies with curl 77.
 					b.hostTrafficCADir(ctx) + ":/app/data/traffic/_ca:ro",
+					// Oversized tool output is spilled here and the worker prompt
+					// says to read it back with Bash; unmounted, every spill read
+					// is "No such file or directory".
+					b.hostSpillDir(ctx, taskID) + ":/app/data/spill/tasks/" + taskID + ":ro",
 				},
 				"NetworkMode": netName,
 			},
@@ -658,7 +690,7 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 // (zero shell interpolation, isolated process group, SIGTERM -> 5s -> SIGKILL on timeout).
 func (b *DockerBackend) Exec(ctx context.Context, taskID string, req ExecRequest) (ExecResponse, error) {
 	start := time.Now()
-	tc, err := b.ensureTask(ctx, taskID, req.ScopeDomains, req.ScopeCIDRs)
+	tc, err := b.ensureTask(ctx, taskID, req.ScopeDomains, req.ScopeCIDRs, req.EgressUpstreams)
 	if err != nil {
 		return ExecResponse{}, err
 	}

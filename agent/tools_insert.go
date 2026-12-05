@@ -492,18 +492,18 @@ func (t *ToolSet) addCompanyScope() actool.CoreTool {
 	)
 }
 
-// taskScopeLabel is the honest description of task_scope while the RoE is not back:
-// it drives coverage and asset filters, and nothing enforces it on tool calls.
-const taskScopeLabel = "coverage scope, not enforced"
+// taskScopeLabel is the honest description of task_scope: it drives coverage and
+// asset filters, and an entry added here also grants sandbox egress to it.
+const taskScopeLabel = "test scope + egress allowlist"
 
 // addTaskScope lets the plan agent add test scope to THE CURRENT TASK — the coverage
-// denominator (coverage scope, not enforced). Worker discoveries are auto-scoped
+// denominator and the sandbox egress allowlist. Worker discoveries are auto-scoped
 // (precise host) by insertAssets; this tool is for DELIBERATELY WIDENING: pull a whole
 // root domain or whole company into scope, or add a specific subdomain / ip.
 func (t *ToolSet) addTaskScope() actool.CoreTool {
 	return writeTool(
 		"add_task_scope",
-		"Add test scope to [this task] — "+taskScopeLabel+": it is the denominator of asset test coverage; nothing blocks a tool call outside it.\n"+
+		"Add test scope to [this task] — "+taskScopeLabel+": it is the denominator of asset test coverage AND it unblocks sandbox egress to the entry (the proxy, WebFetch and the browser all deny anything not in scope).\n"+
 			"Supported kinds: company (all assets under the company) / root_domain (a whole root domain, including all subdomains) / subdomain (a single precise subdomain) / ip / cidr / icp / keyword.\n"+
 			"Note: hosts a worker touches one by one are [automatically] added to the scope by the system (precise subdomains), but they count toward coverage and list_untested_assets only under a declared domain or IP root (a root_domain/subdomain/ip/cidr goal target or scope added here or manually; a company/icp/keyword entry is not such a root); this tool is for [deliberate widening] — pulling in a whole root domain / whole company, or adding a specific subdomain/IP.\n"+
 			"value: for company pass the company name or id (the company must already exist); for root_domain/subdomain pass a domain; for ip/cidr pass an IP or range; for icp/keyword pass an ICP number or company keyword.\n"+
@@ -538,7 +538,7 @@ func (t *ToolSet) addTaskScope() actool.CoreTool {
 			var added []map[string]any
 			errs := map[string]string{}
 			for i, e := range items {
-				ts, err := t.as.AddAgentScope(t.taskID, strings.TrimSpace(e.Kind), e.Value, a.Reason, "agent")
+				ts, err := t.as.AddAgentApprovedScope(t.taskID, strings.TrimSpace(e.Kind), e.Value, a.Reason)
 				if err != nil {
 					errs[strconv.Itoa(i)] = err.Error()
 					continue

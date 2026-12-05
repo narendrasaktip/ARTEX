@@ -194,6 +194,15 @@ func (s *AssetStore) AddAgentScope(taskID int64, kind, value, reason, source str
 	return s.addScopeInternal(taskID, kind, value, reason, source, false)
 }
 
+// AddAgentApprovedScope is what the add_task_scope tool calls: the agent widens
+// the scope AND the row grants egress. Without this a worker told to "widen the
+// scope" wrote a row the sandbox proxy ignored, so it could never unblock its
+// own egress. source stays "agent" so the expansion classification still runs
+// (an out-of-scope addition is still recorded expanded=true for the audit).
+func (s *AssetStore) AddAgentApprovedScope(taskID int64, kind, value, reason string) (TaskScope, error) {
+	return s.addScopeInternal(taskID, kind, value, reason, "agent", true)
+}
+
 func (s *AssetStore) addScopeInternal(taskID int64, kind, value, reason, source string, approvedByOperator bool) (TaskScope, error) {
 	if source == "" {
 		source = "agent"

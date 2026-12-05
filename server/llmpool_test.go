@@ -2,6 +2,27 @@ package server
 
 import "testing"
 
+// Unset must not mean unlimited: a gateway freezes the key above four in-flight
+// requests and the resulting 403 trips the failover breaker for every worker.
+func TestLLMMaxConcurrentDefault(t *testing.T) {
+	t.Setenv("ARTEX_LLM_MAX_CONCURRENT", "")
+	if got := llmMaxConcurrent(); got != defaultLLMMaxConcurrent {
+		t.Fatalf("unset = %d, want %d", got, defaultLLMMaxConcurrent)
+	}
+	t.Setenv("ARTEX_LLM_MAX_CONCURRENT", "0")
+	if got := llmMaxConcurrent(); got != 0 {
+		t.Fatalf("explicit 0 = %d, want unlimited (0)", got)
+	}
+	t.Setenv("ARTEX_LLM_MAX_CONCURRENT", "7")
+	if got := llmMaxConcurrent(); got != 7 {
+		t.Fatalf("7 = %d, want 7", got)
+	}
+	t.Setenv("ARTEX_LLM_MAX_CONCURRENT", "junk")
+	if got := llmMaxConcurrent(); got != defaultLLMMaxConcurrent {
+		t.Fatalf("junk = %d, want the default %d", got, defaultLLMMaxConcurrent)
+	}
+}
+
 // The status list drives the "pooling order" strip in the UI, so it has to match the
 // order PoolProfiles actually runs: active first, then priority DESC, then id ASC
 // (input arrives id-ordered, so equal priorities must keep their relative order).

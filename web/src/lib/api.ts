@@ -1056,6 +1056,14 @@ export const api = {
   settings: () => get<Settings>(`/settings`),
   setSettings: (patch: Partial<Settings>) => put<Settings>(`/settings`, patch),
   noiseStatus: () => get<import("@/lib/types").NoiseStatus>(`/settings/noise`),
+  // Dial every pasted global proxy and report per-entry success.
+  testGlobalProxy: (patch: { global_proxy?: string }) => post<{
+    ok: boolean;
+    error?: string;
+    ok_count?: number;
+    total?: number;
+    results?: { proxy: string; ok: boolean; error?: string }[];
+  }>(`/settings/global-proxy/test`, patch),
   // Run a real "test" search with the given (or saved) config to verify it works.
   testWebSearch: (patch: {
     web_search_backend?: string;

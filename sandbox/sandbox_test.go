@@ -452,6 +452,7 @@ func TestDockerBackendRecreatesDeadWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	var workerCreates atomic.Int32
+	var workerBody atomic.Value
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		switch {
@@ -472,6 +473,8 @@ func TestDockerBackendRecreatesDeadWorker(t *testing.T) {
 		case r.Method == http.MethodPost && p == "/containers/create":
 			name := r.URL.Query().Get("name")
 			if strings.HasPrefix(name, "artex-worker-") {
+				raw, _ := io.ReadAll(r.Body)
+				workerBody.Store(string(raw))
 				n := workerCreates.Add(1)
 				_ = json.NewEncoder(w).Encode(map[string]string{"Id": fmt.Sprintf("fresh-worker-%d", n)})
 				return
@@ -501,10 +504,10 @@ func TestDockerBackendRecreatesDeadWorker(t *testing.T) {
 		workerID:  "dead-worker",
 		proxyID:   "live-proxy",
 		netName:   "artex-task-tdead",
-		scopeHash: scopeFingerprint(nil, nil),
+		scopeHash: scopeFingerprint(nil, nil, ""),
 	}
 
-	tc, err := b.ensureTask(context.Background(), "tdead", nil, nil)
+	tc, err := b.ensureTask(context.Background(), "tdead", nil, nil, "")
 	if err != nil {
 		t.Fatalf("ensureTask failed: %v", err)
 	}
@@ -513,5 +516,9 @@ func TestDockerBackendRecreatesDeadWorker(t *testing.T) {
 	}
 	if workerCreates.Load() != 1 {
 		t.Fatalf("expected 1 worker create call, got %d", workerCreates.Load())
+	}
+	body, _ := workerBody.Load().(string)
+	if !strings.Contains(body, ":/app/data/spill/tasks/tdead:ro") {
+		t.Fatalf("worker create body missing spill bind: %s", body)
 	}
 }

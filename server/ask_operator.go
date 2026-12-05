@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -94,11 +95,19 @@ func (s *Server) toolAskOperator() actool.CoreTool {
 			node := ri.IntentID
 			act.NodeID = &node
 			s.engine.emitActivity(t, act)
-			// The control call runs on a detached context: pausing may cancel the
-			// run's context, and the pause bookkeeping itself must complete.
-			if _, err := s.applyIntentControl(context.Background(), t, ri.IntentID, "pause_handoff", firstLine(q, 120), ""); err != nil {
-				return actool.Errorf("Error: question delivered but pausing the intent failed: " + err.Error()), nil
-			}
+			// Pause from a goroutine, not inline. applyIntentControl cancels the run
+			// context and then waits for the run to settle — but the run cannot settle
+			// while this tool is still executing, so an inline call always loses the
+			// race: the harness sees the cancelled tool context, throws this tool's
+			// success text away and synthesizes "tool execution interrupted". The model
+			// then reads an error and asks again (8 re-asks on task 1). Returning first
+			// lets the result land; the cancel follows within microseconds and the turn
+			// loop sees it before the next model call.
+			go func() {
+				if _, err := s.applyIntentControl(context.Background(), t, ri.IntentID, "pause_handoff", firstLine(q, 120), ""); err != nil {
+					log.Printf("[ask_operator] task %s intent #%d pause failed: %v", t.ID, ri.IntentID, err)
+				}
+			}()
 			return actool.Text("Question delivered to the operator. This intent is pausing now: finish your current step, record everything you already know as facts, and stop. The operator's reply will resume this run and arrive as your next input."), nil
 		})
 }

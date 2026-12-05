@@ -920,10 +920,11 @@ func (m *Manager) syncBrowserMCPProxy() {
 // log lines and stored rows. An address that does not parse is returned as "":
 // its credentials cannot be told apart from the rest.
 func proxyWithoutCredentials(raw string) string {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" {
+	urls, err := outbound.Parse(strings.TrimSpace(raw))
+	if err != nil || len(urls) == 0 {
 		return ""
 	}
+	u := urls[0]
 	u.User = nil
 	return u.String()
 }
@@ -1075,10 +1076,13 @@ func (m *Manager) GlobalProxy() string {
 func (m *Manager) SetGlobalProxy(raw string) error {
 	raw = strings.TrimSpace(raw)
 	if raw != "" {
-		// One URL or a comma-separated rotation pool.
-		if _, err := outbound.Parse(raw); err != nil {
+		// One URL or a rotation pool (comma or newline separated). Normalized to
+		// the comma form so the stored value is one line whatever was pasted.
+		norm, err := outbound.Normalize(raw)
+		if err != nil {
 			return err
 		}
+		raw = norm
 	}
 	if err := m.pg.SetSetting(settingGlobalProxy, raw); err != nil {
 		return err

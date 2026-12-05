@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { CHAT_SEND_MODE_OPTIONS, type ChatSendMode, setChatSendMode, useChatSendMode } from "@/lib/chat-send-mode";
@@ -46,6 +47,10 @@ export default function SystemSettingsPage() {
   const [savingProxy, setSavingProxy] = React.useState(false);
   const [globalProxyInput, setGlobalProxyInput] = React.useState("");
   const [savingGlobalProxy, setSavingGlobalProxy] = React.useState(false);
+  const [testingGlobalProxy, setTestingGlobalProxy] = React.useState(false);
+  const [globalProxyResults, setGlobalProxyResults] = React.useState<
+    { proxy: string; ok: boolean; error?: string }[] | null
+  >(null);
   const [testing, setTesting] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
@@ -267,6 +272,26 @@ export default function SystemSettingsPage() {
       .finally(() => setSavingGlobalProxy(false));
   };
 
+  // Dial every pasted proxy and show per-entry results, so a dead entry is
+  // visible before saving. The masked placeholder tests the stored list.
+  const testGlobalProxy = () => {
+    setTestingGlobalProxy(true);
+    setGlobalProxyResults(null);
+    api
+      .testGlobalProxy({ global_proxy: globalProxyInput.trim() })
+      .then((r) => {
+        if (r.error) {
+          toast.error(r.error);
+          return;
+        }
+        setGlobalProxyResults(r.results ?? []);
+        if (r.ok) toast.success(t("{ok} of {total} proxies work", { ok: r.ok_count ?? 0, total: r.total ?? 0 }));
+        else toast.error(t("No proxy works"));
+      })
+      .catch((e) => toast.error(t("Test failed: {error}", { error: (e as Error).message })))
+      .finally(() => setTestingGlobalProxy(false));
+  };
+
   // Run a real "test" search ("test") against the CURRENT form values (backend +
   // proxy + entered key), falling back to saved values server-side. Toasts result.
   const runTest = () => {
@@ -412,28 +437,58 @@ export default function SystemSettingsPage() {
               <br />
               {rich(
                 t(
-                  "<b>Rotation</b>: a comma-separated list rotates one entry per 120 s (a failed entry is skipped for 60 s), so a target that bans this IP is reached from the next. Only the first entry is injected on the capture-off bash path; the MITM and the sandbox egress proxy rotate over the whole list.",
+                  "<b>Rotation</b>: a list (one entry per line, or comma-separated) rotates one entry per 120 s (a failed entry is skipped for 60 s), so a target that bans this IP is reached from the next. Only the first entry is injected on the capture-off bash path; the MITM and the sandbox egress proxy rotate over the whole list.",
+                ),
+              )}
+              <br />
+              {rich(
+                t(
+                  "Paste a list from a proxy vendor (e.g. <code>proxyscrape.com</code>) as <code>user:pass@host:port</code> — the scheme defaults to <code>http://</code>. <b>Test</b> dials every entry and shows which ones work before you save.",
                 ),
               )}
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-2">
             <Label htmlFor="global-proxy" className="text-sm font-normal text-muted-foreground">
-              {t("Proxy address")}
+              {t("Proxy list")}
             </Label>
+            <Textarea
+              id="global-proxy"
+              autoComplete="off"
+              rows={4}
+              className="font-mono text-xs"
+              placeholder={t("user:pass@host:port — one per line (empty = direct)")}
+              value={globalProxyInput}
+              disabled={!loaded || savingGlobalProxy || testingGlobalProxy}
+              onChange={(e) => {
+                setGlobalProxyInput(e.target.value);
+                setGlobalProxyResults(null);
+              }}
+            />
             <div className="flex items-center gap-2">
-              <Input
-                id="global-proxy"
-                autoComplete="off"
-                placeholder={t("socks5://user:pass@host:1080 or http://host:port (empty = direct)")}
-                value={globalProxyInput}
-                disabled={!loaded || savingGlobalProxy}
-                onChange={(e) => setGlobalProxyInput(e.target.value)}
-              />
               <Button type="button" onClick={saveGlobalProxy} disabled={!loaded || savingGlobalProxy}>
                 {t("Save")}
               </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={testGlobalProxy}
+                disabled={!loaded || testingGlobalProxy || !globalProxyInput.trim()}
+              >
+                {testingGlobalProxy ? t("Testing…") : t("Test")}
+              </Button>
             </div>
+            {globalProxyResults && (
+              <ul className="max-h-56 overflow-auto rounded-md border p-2 font-mono text-xs">
+                {globalProxyResults.map((r) => (
+                  <li key={r.proxy} className={r.ok ? "text-emerald-600" : "text-destructive"}>
+                    {r.ok ? "OK   " : "FAIL "}
+                    {r.proxy}
+                    {r.error ? ` — ${r.error}` : ""}
+                  </li>
+                ))}
+              </ul>
+            )}
             <p className="text-muted-foreground text-xs">
               {globalProxyInput.trim()
                 ? t("Configured · all target traffic egresses through this proxy")

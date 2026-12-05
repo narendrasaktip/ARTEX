@@ -53,6 +53,9 @@ type SandboxRunInfo struct {
 	TaskDir      string // panel host path for /app/data/tasks/<id>
 	ScopeDomains []string
 	ScopeCIDRs   []string
+	// EgressUpstreams is the global proxy pool the task's egress proxy rotates
+	// over (comma separated, empty = direct).
+	EgressUpstreams string
 }
 
 type sandboxCtxKey struct{}
@@ -103,12 +106,13 @@ func ExecInSandbox(ctx context.Context, argv []string, workingDir string, timeou
 		return sandbox.ExecResponse{}, err
 	}
 	req := sandbox.ExecRequest{
-		Argv:         argv,
-		Workdir:      containerWorkdir(info.TaskDir, workingDir),
-		TimeoutMS:    timeoutMS,
-		Env:          sandbox.FilterPanelEnv(env),
-		ScopeDomains: info.ScopeDomains,
-		ScopeCIDRs:   info.ScopeCIDRs,
+		Argv:            argv,
+		Workdir:         containerWorkdir(info.TaskDir, workingDir),
+		TimeoutMS:       timeoutMS,
+		Env:             sandbox.FilterPanelEnv(env),
+		ScopeDomains:    info.ScopeDomains,
+		ScopeCIDRs:      info.ScopeCIDRs,
+		EgressUpstreams: info.EgressUpstreams,
 	}
 	resp, err := ex.Runner.Exec(ctx, info.TaskID, req)
 	// A cancelled ctx is not a runner fault: the panel already stopped the run

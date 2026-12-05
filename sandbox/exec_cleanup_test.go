@@ -26,7 +26,7 @@ func TestExecFailsClosedAndRemovesWorker(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			b := newFakeDockerBackend(t, test.fake)
 			tc := seedTask(b, "t1", "worker-1", "proxy-1", "artex-task-t1")
-			tc.scopeHash = scopeFingerprint(nil, nil)
+			tc.scopeHash = scopeFingerprint(nil, nil, "")
 			res, err := b.Exec(context.Background(), "t1", ExecRequest{Argv: []string{"true"}, TimeoutMS: 1000})
 			if (err != nil) != test.wantErr {
 				t.Fatalf("response=%+v error=%v", res, err)
@@ -45,7 +45,7 @@ func TestExecCancellationCleansUpWithFreshContext(t *testing.T) {
 	f := &fakeDocker{streamReady: make(chan struct{})}
 	b := newFakeDockerBackend(t, f)
 	tc := seedTask(b, "t1", "worker-1", "proxy-1", "artex-task-t1")
-	tc.scopeHash = scopeFingerprint(nil, nil)
+	tc.scopeHash = scopeFingerprint(nil, nil, "")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
@@ -73,7 +73,7 @@ func TestExecTimeoutRemovalFailureKeepsWorker(t *testing.T) {
 	f := &fakeDocker{execExitCode: 124, deleteCode: map[string]int{"worker-1": 500}}
 	b := newFakeDockerBackend(t, f)
 	tc := seedTask(b, "t1", "worker-1", "proxy-1", "artex-task-t1")
-	tc.scopeHash = scopeFingerprint(nil, nil)
+	tc.scopeHash = scopeFingerprint(nil, nil, "")
 	if _, err := b.Exec(context.Background(), "t1", ExecRequest{Argv: []string{"true"}, TimeoutMS: 1000}); err == nil {
 		t.Fatal("cleanup failure hidden")
 	}
@@ -86,7 +86,7 @@ func TestSuccessfulExecPreservesWorker(t *testing.T) {
 	f := &fakeDocker{}
 	b := newFakeDockerBackend(t, f)
 	tc := seedTask(b, "t1", "worker-1", "proxy-1", "artex-task-t1")
-	tc.scopeHash = scopeFingerprint(nil, nil)
+	tc.scopeHash = scopeFingerprint(nil, nil, "")
 	if _, err := b.Exec(context.Background(), "t1", ExecRequest{Argv: []string{"true"}, TimeoutMS: 1000}); err != nil {
 		t.Fatal(err)
 	}

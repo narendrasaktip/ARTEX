@@ -30,6 +30,7 @@ func (s *Server) launchTask(t *Task, seedText string, seedFirstIntent bool) {
 	if !s.engine.beginTaskOperation(t.ID) {
 		return
 	}
+	s.approveGoalScope(t, seedText)
 	s.seed(t, seedText)
 	s.fingerprintTaskAsync(t, seedText)
 	if seedFirstIntent {
@@ -38,6 +39,28 @@ func (s *Server) launchTask(t *Task, seedText string, seedFirstIntent bool) {
 	s.engine.decInflight(t.ID)
 	if _, err := s.admitTask(t, "bootstrap"); err != nil {
 		log.Printf("[concurrency] task %s failed to start: %v", t.ID, err)
+	}
+}
+
+// approveGoalScope writes the hosts the operator named in the goal/description as
+// operator-approved task_scope rows. Both creation paths (HTTP createTask and
+// orchestration spawn_task) funnel through launchTask, so approving here covers
+// both — spawn_task used to skip it and every spawned task started with an empty
+// sandbox allowlist, so the egress proxy denied every target (1990 denies on
+// task 1). Best-effort: a scope write never fails the task.
+func (s *Server) approveGoalScope(t *Task, seedText string) {
+	as := s.m.Assets()
+	if as == nil {
+		return
+	}
+	taskNum, err := strconv.ParseInt(t.ID, 10, 64)
+	if err != nil {
+		return
+	}
+	for _, target := range goalScopeTargets(seedText) {
+		if _, err := as.AddOperatorScope(taskNum, target.Kind, target.Value, "named in the task goal"); err != nil {
+			log.Printf("[task] #%s goal scope %s %q: %v", t.ID, target.Kind, target.Value, err)
+		}
 	}
 }
 

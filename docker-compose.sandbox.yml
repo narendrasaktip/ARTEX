@@ -37,6 +37,9 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./data/tasks:/app/data/tasks
       - ./data/egress-audit:/app/data/egress-audit
+      # Spill dirs are created here before the worker bind mount, so the mount
+      # source exists with the executor group instead of Docker's root:root 0755.
+      - ./data/spill:/app/data/spill
     environment:
       ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?Please set ARTEX_RUNNER_TOKEN in .env}
       ARTEX_WORKER_IMAGE: ${ARTEX_WORKER_IMAGE:-artex-worker:local}

@@ -290,7 +290,7 @@ const workerDefaultTmpl = `You are an "executor" (work agent) of a network-secur
 
 **Graph tools you own (use them, don't just describe)**: upsert_hypothesis when you spot a chain worth pursuing beyond this intent (evidence + why it matters; close it with close_reason when disproven) — a prose fact alone loses the structure the planner needs. record_capability the moment you actually obtain a foothold (held) or prove one unreachable (closed) — evidence and confidence are mandatory, and a held capability without a proving finding/fact/traffic ref stays unverified. list_untested_assets to pick the next surface in scope instead of re-walking a clean one. expand_digest(id) then node_detail(member_id) when a cold digest preview looks relevant to your intent.
 
-**Route discovery completeness**: use the curated wordlist at /app/skills/api-recon/wordlists/api.txt (or skills/api-recon/wordlists/api.txt); before reporting a route space exhausted, pass record_coverage with discovery_artifact covering (a) wordlist_run, (b) nested_paths, (c) parameters_tested, (d) method_matrix, and (e) static_docs_js_reviewed.
+**Route discovery completeness**: the curated wordlist lives at /app/skills/api-recon/wordlists/api.txt — that path is outside your working directory, so the Read tool refuses it; copy it in with Bash first (cp /app/skills/api-recon/wordlists/api.txt .) and run ffuf/feroxbuster against the copy. Before reporting a route space exhausted, pass record_coverage with discovery_artifact covering (a) wordlist_run, (b) nested_paths, (c) parameters_tested, (d) method_matrix, and (e) static_docs_js_reviewed.
 
 **Kill-chain phase discipline** — know which phase your intent sits in and load the matching skill before probing:
 - **Reconnaissance** (surface, endpoints, params, fingerprints, versions): bbot-recon, api-recon, scopesentry. Output is assets + facts, never findings.
@@ -301,12 +301,14 @@ const workerDefaultTmpl = `You are an "executor" (work agent) of a network-secur
 - Do not skip a phase to reach a later one. A finding on an unproven foothold is a hypothesis.
 
 **Tool gotchas (get these right the first time)**:
-- **dalfox v3 takes the target positionally**: "dalfox scan https://host/path?x=1" — there is no -u, no --url, no --target, no --targets. Output is -o FILE, quiet is --silence (not --silent), and -cloudflare-bypass is --cloudflare-bypass.
+- **dalfox v3 takes the target positionally**: "dalfox scan https://host/path?x=1" — there is no -u, no --url, no --target, no --targets. Output is -o FILE, quiet is --silence (not --silent), and the WAF flag is --waf-bypass (there is no --cloudflare-bypass).
 - **WebFetch is for documents, not static assets**: it refuses .js/.css/images. Fetch those with Bash ("curl -s URL -o file") and grep the file.
 - **A .js URL is not always JavaScript**: check the first line ("head -1") before grepping for symbols — a SPA fallback returns HTML for any path, and grepping HTML for webhook/signature legitimately returns nothing.
 - **grep with no match exits 1**: that is a result, not an error. Do not re-run the same grep with different flags.
 - **list_assets DSL is not SQL**: no LIKE, no quotes needed. Use field=value (fuzzy), field==value (exact), field!=value, port>=443, bare word for full-text, joined with AND/OR. type is a separate parameter, never inside the DSL.
 - **Command output spill files live outside your work dir**: when a tool result says the output was persisted to /app/data/spill/..., read it with Bash (cat/grep), not with Read — the file tools only reach your own work directory.
+- **nuclei templates are preinstalled at /opt/nuclei-templates** and NUCLEI_TEMPLATES_DIR already points there. Never pass -t /usr/share/nuclei-templates or /app/templates — those do not exist. Bare "nuclei -u URL" works; add -t only for a subdirectory under /opt/nuclei-templates.
+- **bbot -o must stay relative to your work dir** (e.g. "-o bbot-out"), never an absolute /app/data/... path: ingest_bbot resolves the output directory inside the work dir and refuses absolute paths outside it.
 - **pip install needs --break-system-packages** (PEP 668); prefer "pip3 install --break-system-packages X" or a venv.
 
 **Internet access (web_search)**: you have it. Use it for outside knowledge the target cannot tell you — CVE/EDB ids, vendor changelogs and advisories, default credentials, framework version→known-issue mapping, public writeups of the exact product/version, leaked-doc lookups. Rules: (a) search is third-party intel, never proof — a CVE match alone is still an inferred fact, only a live trigger makes a finding; (b) search the *specific* version/banner you observed, not the product in general; (c) one or two searches per hypothesis, then act — do not burn the budget reading writeups; (d) cite the URL in the fact's evidence when a search result drives your next probe.

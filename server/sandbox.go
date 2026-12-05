@@ -73,6 +73,11 @@ func taskSandboxRunInfo(pg *db.DB, dataDir, taskID string) agent.SandboxRunInfo 
 	if pg == nil {
 		return info
 	}
+	// Global proxy pool: the task's egress proxy rotates over it, so a proxy
+	// entered in the panel reaches the workers (not just the panel's own traffic).
+	if v, ok, _ := pg.GetSetting(settingGlobalProxy); ok {
+		info.EgressUpstreams = strings.TrimSpace(v)
+	}
 	tid, err := strconv.ParseInt(taskID, 10, 64)
 	if err != nil || tid <= 0 {
 		return info

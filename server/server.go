@@ -32,6 +32,7 @@ import (
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/artex/llmpool"
 	"github.com/Autumn-27/artex/llmrec"
+	"github.com/Autumn-27/artex/outbound"
 	"github.com/Autumn-27/artex/report"
 	"github.com/Autumn-27/artex/traffic"
 	"github.com/Autumn-27/norma/llm"
@@ -994,6 +995,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/chat-bridges/{kind}", s.chatBridgeSave)
 	mux.HandleFunc("POST /api/chat-bridges/{kind}/test", s.chatBridgeTest)
 	mux.HandleFunc("POST /api/settings/web-search/test", s.testWebSearch)
+	mux.HandleFunc("POST /api/settings/global-proxy/test", s.testGlobalProxy)
 	mux.HandleFunc("GET /api/report", s.getReport)
 	mux.HandleFunc("GET /api/chat/mentions", s.searchChatMentions)
 	mux.HandleFunc("POST /api/chat", s.chat)
@@ -1972,22 +1974,8 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	// The operator typed the target in the goal, so it is operator intent: write
-	// it as operator-approved scope now. Without this every new task starts with
-	// an empty sandbox allowlist and the egress proxy denies everything until
-	// someone approves scope by hand. Best-effort: a scope write never fails the
-	// task, the operator can still add scope from the overview tab.
-	if as := s.m.Assets(); as != nil {
-		taskNum, _ := strconv.ParseInt(t.ID, 10, 64)
-		// The target is typed in either field: the seed text joins both, so scope
-		// extraction must too, or a URL only in the description is not approved.
-		for _, target := range goalScopeTargets(req.Description + " " + req.Goal) {
-			if _, err := as.AddOperatorScope(taskNum, target.Kind, target.Value, "named in the task goal"); err != nil {
-				log.Printf("[task] #%s goal scope %s %q: %v", t.ID, target.Kind, target.Value, err)
-			}
-		}
-	}
 	// Shared post-create flow (seed + seed intent + background goal decomposition + engine.Run), reusing the same launchTask as spawn_task.
+	// Goal-named targets are approved as operator scope inside launchTask, so both creation paths get it.
 	// launchTask is async internally and never blocks the UI — goal decomposition visibly proceeds in the background.
 	s.launchTask(t, req.Description+" "+req.Goal, req.SeedFirstIntent != nil && *req.SeedFirstIntent)
 	writeJSON(w, 201, taskDTO(t, s.resolvedTaskStatus(t)))
@@ -4492,6 +4480,63 @@ func (s *Server) testWebSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "count": len(results), "backend": backend})
+}
+
+// testGlobalProxy dials a canary through every pasted proxy and reports per-entry
+// success, so a dead entry is visible before it is saved. The masked placeholder
+// means the stored list. Always 200 with {results:[{proxy,ok,error?}]}.
+func (s *Server) testGlobalProxy(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Proxy string `json:"global_proxy"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	raw := strings.TrimSpace(req.Proxy)
+	if isMaskedSecret(raw) {
+		raw = s.m.GlobalProxy()
+	}
+	urls, err := outbound.Parse(raw)
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	// Canary: a plain TLS endpoint every proxy should reach. Only the TCP+CONNECT
+	// handshake is exercised — that is what a dead/blocked proxy fails at.
+	const canary = "api.ipify.org:443"
+	type result struct {
+		Proxy string `json:"proxy"`
+		OK    bool   `json:"ok"`
+		Error string `json:"error,omitempty"`
+	}
+	results := make([]result, len(urls))
+	var wg sync.WaitGroup
+	for i, u := range urls {
+		wg.Add(1)
+		go func(i int, u *url.URL) {
+			defer wg.Done()
+			results[i].Proxy = u.Redacted()
+			ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+			defer cancel()
+			p := &outbound.Pool{}
+			conn, err := p.DialOne(ctx, u, canary)
+			if err != nil {
+				results[i].Error = err.Error()
+				return
+			}
+			_ = conn.Close()
+			results[i].OK = true
+		}(i, u)
+	}
+	wg.Wait()
+	okCount := 0
+	for _, res := range results {
+		if res.OK {
+			okCount++
+		}
+	}
+	writeJSON(w, 200, map[string]any{"ok": okCount > 0, "ok_count": okCount, "total": len(results), "results": results})
 }
 
 // mainSessions lists the task's main-agent conversation segments (newest-first) and

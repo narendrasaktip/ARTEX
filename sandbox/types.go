@@ -71,6 +71,9 @@ type ExecRequest struct {
 	Env          map[string]string `json:"env,omitempty"`
 	ScopeDomains []string          `json:"scope_domains,omitempty"`
 	ScopeCIDRs   []string          `json:"scope_cidrs,omitempty"`
+	// EgressUpstreams is the per-task upstream proxy list (comma separated).
+	// Non-empty overrides the runner's static ARTEX_EGRESS_UPSTREAMS.
+	EgressUpstreams string `json:"egress_upstreams,omitempty"`
 }
 
 // ExecResponse is the response body for POST /v1/tasks/{id}/exec.

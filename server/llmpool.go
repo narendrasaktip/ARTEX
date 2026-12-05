@@ -263,13 +263,22 @@ func (s *Server) poolMember(p *db.LLMProfile, rank int) *llmpool.Member {
 	}
 }
 
+// defaultLLMMaxConcurrent is the cap used when ARTEX_LLM_MAX_CONCURRENT is unset.
+// Gateways commonly freeze a key above four simultaneous requests (403
+// API_KEY_FROZEN), which trips the failover breaker and surfaces as model_error
+// on every worker at once. Unlimited-by-default is the wrong default.
+const defaultLLMMaxConcurrent = 4
+
 // llmMaxConcurrent caps in-flight requests per profile. ARTEX_LLM_MAX_CONCURRENT
-// is the operator's key limit (e.g. a gateway that freezes a key above four
-// simultaneous requests); 0 keeps it unlimited.
+// is the operator's key limit; an explicit 0 keeps it unlimited.
 func llmMaxConcurrent() int {
-	n, err := strconv.Atoi(strings.TrimSpace(os.Getenv("ARTEX_LLM_MAX_CONCURRENT")))
+	raw := strings.TrimSpace(os.Getenv("ARTEX_LLM_MAX_CONCURRENT"))
+	if raw == "" {
+		return defaultLLMMaxConcurrent
+	}
+	n, err := strconv.Atoi(raw)
 	if err != nil || n < 0 {
-		return 0
+		return defaultLLMMaxConcurrent
 	}
 	return n
 }

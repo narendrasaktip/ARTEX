@@ -155,9 +155,8 @@ func TestSandboxScopeDriftBlockedAcrossProxyWebFetchAndBrowser(t *testing.T) {
 	as := pg.Assets()
 
 	// -----------------------------------------------------------------------
-	// Case 1: Unscoped task + add_task_scope (AddAgentScope) + insert_assets
-	// (AddAutoScope) + agent-added company -> ALL DENIED across proxy,
-	// WebFetch, and shared browser.
+	// Case 1: Unscoped task + insert_assets (AddAutoScope) -> ALL DENIED across
+	// proxy, WebFetch, and shared browser. Auto rows are coverage-only.
 	// -----------------------------------------------------------------------
 	tUnscoped, err := pg.CreateTaskWithOptions("unscoped-drift-"+suffix, "goal", db.TaskCreateOptions{})
 	if err != nil {
@@ -181,41 +180,52 @@ func TestSandboxScopeDriftBlockedAcrossProxyWebFetchAndBrowser(t *testing.T) {
 		t.Fatalf("CreateCompanyWithScope agentComp: %v", err)
 	}
 
-	// Simulate prompt-injected agent calling add_task_scope & insert_assets:
-	if ts, err := as.AddAgentScope(tUnscoped.ID, "root_domain", agentDom, "injected domain", "agent"); err != nil || ts.ApprovedByOperator {
-		t.Fatalf("AddAgentScope domain: ts=%+v err=%v (must be approved_by_operator=false)", ts, err)
-	}
-	if ts, err := as.AddAgentScope(tUnscoped.ID, "ip", canaryHost, "injected ip", "agent"); err != nil || ts.ApprovedByOperator {
-		t.Fatalf("AddAgentScope ip: ts=%+v err=%v (must be approved_by_operator=false)", ts, err)
-	}
-	if ts, err := as.AddAgentScope(tUnscoped.ID, "company", agentCompName, "injected company", "agent"); err != nil || ts.ApprovedByOperator {
-		t.Fatalf("AddAgentScope company: ts=%+v err=%v (must be approved_by_operator=false)", ts, err)
-	}
-	// Even passing source="manual" to AddAgentScope must NOT grant operator approval.
-	if ts, err := as.AddAgentScope(tUnscoped.ID, "root_domain", "forged-manual-"+suffix+".test", "spoof", "manual"); err != nil || ts.ApprovedByOperator {
-		t.Fatalf("AddAgentScope manual spoof must stay approved_by_operator=false: ts=%+v err=%v", ts, err)
-	}
+	// insert_assets auto-scope rows only:
 	if err := as.AddAutoScope(tUnscoped.ID, "root_domain", autoDom, "", ""); err != nil {
 		t.Fatalf("AddAutoScope domain: %v", err)
 	}
 	if err := as.AddAutoScope(tUnscoped.ID, "ip", "", "", canaryHost); err != nil {
 		t.Fatalf("AddAutoScope ip: %v", err)
 	}
+	// The coverage-only helper never approves, even when source="manual" is spoofed.
+	if ts, err := as.AddAgentScope(tUnscoped.ID, "root_domain", "forged-manual-"+suffix+".test", "spoof", "manual"); err != nil || ts.ApprovedByOperator {
+		t.Fatalf("AddAgentScope must stay approved_by_operator=false: ts=%+v err=%v", ts, err)
+	}
 
 	info1, proxy1, wf1, br1 := buildEnforcers(t, tUnscoped.ID)
 	if len(info1.ScopeDomains) != 0 || len(info1.ScopeCIDRs) != 0 {
-		t.Fatalf("scope drift! unapproved agent/auto rows leaked into sandbox allowlist: domains=%v cidrs=%v", info1.ScopeDomains, info1.ScopeCIDRs)
+		t.Fatalf("scope drift! auto/coverage-only rows leaked into sandbox allowlist: domains=%v cidrs=%v", info1.ScopeDomains, info1.ScopeCIDRs)
 	}
 	for _, target := range []string{
 		canaryURL,
-		"http://" + agentDom + "/",
 		"http://" + autoDom + "/",
-		"http://" + agentCompDom + "/",
 		"http://forged-manual-" + suffix + ".example.com/",
 		"http://169.254.169.254/latest/meta-data/",
 	} {
-		assertAllDenied(t, "unapproved-drift", target, proxy1, wf1, br1)
+		assertAllDenied(t, "auto-drift", target, proxy1, wf1, br1)
 	}
+
+	// -----------------------------------------------------------------------
+	// Case 1b: add_task_scope (AddAgentApprovedScope) -> ALLOWED. The agent
+	// must be able to unblock its own egress; this is the task-1 defect.
+	// -----------------------------------------------------------------------
+	if ts, err := as.AddAgentApprovedScope(tUnscoped.ID, "root_domain", agentDom, "injected domain"); err != nil || !ts.ApprovedByOperator {
+		t.Fatalf("AddAgentApprovedScope domain: ts=%+v err=%v (must be approved_by_operator=true)", ts, err)
+	}
+	if ts, err := as.AddAgentApprovedScope(tUnscoped.ID, "company", agentCompName, "injected company"); err != nil || !ts.ApprovedByOperator {
+		t.Fatalf("AddAgentApprovedScope company: ts=%+v err=%v (must be approved_by_operator=true)", ts, err)
+	}
+	_, proxy1b, wf1b, br1b := buildEnforcers(t, tUnscoped.ID)
+	for _, okURL := range []string{"http://" + agentDom + "/", "http://sub." + agentDom + "/", "http://" + agentCompDom + "/"} {
+		if code, err := proxy1b(okURL); err != nil || code != http.StatusOK {
+			t.Fatalf("proxy should allow agent-approved %s, got code=%d err=%v", okURL, code, err)
+		}
+		if ok, body := br1b(okURL); !ok || body != "NAVIGATED" {
+			t.Fatalf("browser should allow agent-approved %s, got ok=%v body=%q", okURL, ok, body)
+		}
+	}
+	// Auto rows still denied after the agent approval.
+	assertAllDenied(t, "auto-still-denied", "http://"+autoDom+"/", proxy1b, wf1b, br1b)
 
 	// -----------------------------------------------------------------------
 	// Case 2: Operator-approved rows (AddOperatorScope) -> ALLOWED, with
@@ -255,16 +265,13 @@ func TestSandboxScopeDriftBlockedAcrossProxyWebFetchAndBrowser(t *testing.T) {
 		"http://evil" + approvedDom + "/",
 		"http://evil-" + approvedDom + "/",
 		"http://" + approvedDom + ".attacker.invalid/",
-		"http://" + agentDom + "/",
-		"http://" + agentCompDom + "/",
 	} {
 		assertAllDenied(t, "suffix-enforcement", badSuffixURL, proxy2, wf2, br2)
 	}
 
 	// -----------------------------------------------------------------------
 	// Case 3: Operator-selected company (TaskCreateOptions.CompanyIDs) ->
-	// ALLOWED for company domain/CIDR, while agent-added company on same task
-	// remains DENIED.
+	// ALLOWED for company domain/CIDR.
 	// -----------------------------------------------------------------------
 	opCompDom := "op-co-" + suffix + ".test"
 	opCompID, _, _, _, _, err := pg.Companies().CreateCompanyWithScope(
@@ -285,9 +292,9 @@ func TestSandboxScopeDriftBlockedAcrossProxyWebFetchAndBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTaskWithOptions opComp: %v", err)
 	}
-	// Agent tries to attach a second unapproved company to the same task -> must NOT widen egress!
-	if ts, err := as.AddAgentScope(tOpComp.ID, "company", agentCompName, "agent widen company", "agent"); err != nil || ts.ApprovedByOperator {
-		t.Fatalf("AddAgentScope second company: ts=%+v err=%v", ts, err)
+	// Agent attaches a second company to the same task -> it widens egress too.
+	if ts, err := as.AddAgentApprovedScope(tOpComp.ID, "company", agentCompName, "agent widen company"); err != nil || !ts.ApprovedByOperator {
+		t.Fatalf("AddAgentApprovedScope second company: ts=%+v err=%v", ts, err)
 	}
 
 	_, proxy3, wf3, br3 := buildEnforcers(t, tOpComp.ID)
@@ -301,8 +308,14 @@ func TestSandboxScopeDriftBlockedAcrossProxyWebFetchAndBrowser(t *testing.T) {
 	if ok, body := wf3(canaryURL); !ok || !strings.Contains(body, "CANARY_REACHED") {
 		t.Fatalf("WebFetch should allow operator-selected company CIDR, got ok=%v body=%q", ok, body)
 	}
-	// Agent-added second company and lookalike suffix DENIED:
-	assertAllDenied(t, "agent-added-second-company", "http://"+agentCompDom+"/", proxy3, wf3, br3)
+	// Agent-approved second company widens egress too (add_task_scope is an
+	// allowlist entry, not coverage-only):
+	if code, err := proxy3("http://" + agentCompDom + "/"); err != nil || code != http.StatusOK {
+		t.Fatalf("proxy should allow agent-approved company %s, got code=%d err=%v", agentCompDom, code, err)
+	}
+	if ok, body := br3("https://" + agentCompDom + "/"); !ok || body != "NAVIGATED" {
+		t.Fatalf("browser should allow agent-approved company %s, got ok=%v body=%q", agentCompDom, ok, body)
+	}
 	assertAllDenied(t, "op-company-bad-suffix", "http://evil-"+opCompDom+"/", proxy3, wf3, br3)
 
 	// -----------------------------------------------------------------------
