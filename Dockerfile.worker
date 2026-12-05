@@ -75,7 +75,8 @@ RUN set -eux; \
     test -f /usr/local/bin/mimikatz.exe; test -f /usr/local/bin/mimikatz32.exe; \
     if [ "$(dpkg --print-architecture)" = amd64 ]; then \
       HOME=/tmp msfconsole --version >/dev/null; \
-      HOME=/tmp searchsploit --help >/dev/null; \
+      # searchsploit's usage() ends in `exit 2`, so --help is not a zero exit. \
+      HOME=/tmp searchsploit --help 2>&1 | grep -q 'Show this help screen'; \
       command -v kerbrute >/dev/null; \
     fi; \
     python3 -c "import aiohttp"; \
