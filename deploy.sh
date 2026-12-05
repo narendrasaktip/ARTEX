@@ -215,7 +215,7 @@ docker run --rm --entrypoint sh artex-worker:local -c '
     done
     HOME=/tmp msfconsole --version >/dev/null
   fi
-  node -e "require(\"puppeteer\")"
+  node -e "require(\"puppeteer-core\")"
   python3 -c "import aiohttp"
   test -s /usr/share/wordlists/rockyou.txt
   jadx --version >/dev/null

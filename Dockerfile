@@ -165,7 +165,8 @@ COPY --from=tools /opt/monkey365 /opt/monkey365
 # repository, which rewrites the baked tree (and, on a slow link, adds tens of MB to
 # the writable layer for a result the bake already provides).
 ENV NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates \
-    DISABLE_NUCLEI_TEMPLATES_PUBLIC_DOWNLOAD=true
+    DISABLE_NUCLEI_TEMPLATES_PUBLIC_DOWNLOAD=true \
+    BBOT_CONFIG_DIR=/root/.config/bbot
 # -duc is what keeps this a check rather than an update: `nuclei -tl` runs the
 # automatic nuclei/templates update check first, so it could replace the pinned set
 # with the latest release inside the layer we are about to inspect.
@@ -198,40 +199,6 @@ RUN set -eux; \
     echo "nuclei templates visible at build time: $templates"; \
     test "$templates" -gt 10000
 
-# bbot recursive recon orchestrator (#117): blacklanternsecurity/bbot, AGPL-3.0
-# (same license as ARTEX; standalone CLI dependency, not linked code). Own venv to
-# isolate it from the image python, installed from a fully hashed lock
-# (requirements-bbot.lock, 68 packages, generated for CPython 3.11 so the same
-# lock serves this image and the worker's bookworm python3.11). Module
-# dependencies are preinstalled (--install-all-deps) so scans never need pip at
-# runtime, which would fail under a program's egress allowlist. The lock pins the
-# base install; bbot's module extras are still resolved by --install-all-deps.
-ARG BBOT_VERSION=3.0.2
-COPY requirements-bbot.lock /tmp/requirements-bbot.lock
-# arm64: bbot's Chrome and retirejs's Node are x86-64; use native builds.
-RUN set -eux; \
-    python -m venv /opt/bbot; \
-    /opt/bbot/bin/pip install --no-cache-dir --require-hashes -r /tmp/requirements-bbot.lock; \
-    /opt/bbot/bin/python -c 'import bbot, sys; assert bbot.__version__ == sys.argv[1], bbot.__version__' "$BBOT_VERSION"; \
-    rm -f /tmp/requirements-bbot.lock; \
-    ln -s /opt/bbot/bin/bbot /usr/local/bin/bbot; \
-    if [ "${TARGETARCH:-amd64}" = "arm64" ]; then \
-      apt-get update; \
-      apt-get install -y --no-install-recommends chromium; \
-      rm -rf /var/lib/apt/lists/*; \
-      bbot_dir="$(/opt/bbot/bin/python -c 'import bbot, os; print(os.path.dirname(bbot.__file__))')"; \
-      sed -i 's/linux-x64/linux-arm64/g' "$bbot_dir/modules/retirejs.py"; \
-    fi; \
-    bbot -y --install-all-deps; \
-    if [ "${TARGETARCH:-amd64}" = "arm64" ]; then \
-      printf '\nmodules:\n  gowitness:\n    chrome_path: /usr/bin/chromium\n' >> /root/.config/bbot/bbot.yml; \
-    fi; \
-    bbot --version >/dev/null; \
-    bbot --dry-run -t example.com -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness,retirejs >/dev/null 2>&1 || true; \
-    bbot --dry-run -t example.com -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness,retirejs --no-color >/tmp/bbot-dry.log 2>&1 || true; \
-    ! grep -qE "Installing|ERRR|CRITICAL" /tmp/bbot-dry.log || { cat /tmp/bbot-dry.log; exit 1; }
-
-
 # Preinstall Playwright MCP and CLI (globally) so no network download is needed at runtime.
 # @playwright/mcp: the seeded browser MCP runs the playwright-mcp binary directly.
 # `npx @playwright/mcp` is not used: it queries the npm registry on every start even
@@ -253,11 +220,41 @@ RUN npm install -g "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" "@playwright/cli@
     && playwright-cli --help \
     && playwright install --with-deps chromium \
     && "$(npm root -g)/@playwright/mcp/node_modules/.bin/playwright-core" install chromium \
+    && chmod -R a+rX /root/.cache/ms-playwright \
     && rm -rf /var/lib/apt/lists/*
 # Agent processes run as the executor with HOME and XDG_CACHE_HOME in the data
 # directory (server/execpriv_unix.go); the browsers installed above stay in root's
 # cache, which /root's 0711 lets the executor reach.
 ENV PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright
+
+# bbot recursive recon orchestrator (#117): blacklanternsecurity/bbot, AGPL-3.0
+# (same license as ARTEX; standalone CLI dependency, not linked code). Own venv to
+# isolate it from the image python, installed from a fully hashed lock
+# (requirements-bbot.lock, generated for CPython 3.11 so the same lock serves this
+# image and the worker's bookworm python3.11).
+#
+# deps.behavior.install is off. bbot's --install-all-deps re-downloads nuclei,
+# subfinder, httpx, naabu, gowitness and a node bundle into ~/.bbot/tools: several
+# GB of tools this image already has on PATH, and the layer that ran a 50 GB disk
+# out of space. With install off bbot resolves them from PATH. gowitness needs a
+# chrome on PATH, so the playwright chromium installed above is linked in.
+ARG BBOT_VERSION=3.0.2
+COPY requirements-bbot.lock /tmp/requirements-bbot.lock
+RUN set -eux; \
+    python -m venv /opt/bbot; \
+    /opt/bbot/bin/pip install --no-cache-dir --require-hashes -r /tmp/requirements-bbot.lock; \
+    /opt/bbot/bin/python -c 'import bbot, sys; assert bbot.__version__ == sys.argv[1], bbot.__version__' "$BBOT_VERSION"; \
+    rm -f /tmp/requirements-bbot.lock; \
+    ln -s /opt/bbot/bin/bbot /usr/local/bin/bbot; \
+    mkdir -p /root/.config/bbot; \
+    printf 'deps:\n  behavior:\n    install: false\n' > /root/.config/bbot/bbot.yml; \
+    chmod -R a+rwX /root/.config/bbot; \
+    chrome="$(find /root/.cache/ms-playwright -type f -name chrome -path '*chrome-linux*' | head -1)"; \
+    [ -n "$chrome" ] || { echo "no playwright chromium to link for bbot gowitness" >&2; exit 1; }; \
+    ln -sf "$chrome" /usr/local/bin/chromium; \
+    bbot --version >/dev/null; \
+    bbot --dry-run -t example.com -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness,retirejs --no-color >/tmp/bbot-dry.log 2>&1 || true; \
+    ! grep -qE "Installing|ERRR|CRITICAL" /tmp/bbot-dry.log || { cat /tmp/bbot-dry.log; exit 1; }
 WORKDIR /app
 # A passwd and group entry for the agent executor (the default -exec-uid and
 # -exec-gid, 10001). Agent processes and stdio MCP servers run as that uid, and

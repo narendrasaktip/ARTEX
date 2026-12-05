@@ -2,6 +2,17 @@
 # Runs as uid/gid 10001, read-only rootfs, cap_drop ALL, no-new-privileges,
 # mounted ONLY with /app/data/tasks/<id>:/workspace:rw and connected ONLY to
 # the per-task internal network artex-task-<id>.
+#
+# Built FROM the panel image, not from bare debian. The tool tree (metasploit,
+# nuclei-templates, rockyou, the venvs, playwright chromium, bbot) is ~8 GB and
+# every build writes each layer twice, once to cache and once to the image.
+# Rebuilding that tree in a second Dockerfile meant three copies on disk and a
+# 50 GB host ran out of space while unpacking. Inheriting makes the worker a
+# thin delta and stores the tree once, shared with the panel.
+#
+# Requires artex:local to exist first. update.sh builds artex before this and
+# compose's `build` does too; a bare `docker build -f Dockerfile.worker .`
+# needs `docker build -t artex:local .` beforehand.
 FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52 AS wrap-build
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -10,153 +21,65 @@ ARG TARGETOS=linux
 ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/artex-exec-wrap ./cmd/artex-exec-wrap
 
-# Same pinned recon tool set as the panel image; the script owns the versions and
-# checksums, so an agent in the sandbox sees the tools its prompt names.
-FROM --platform=$BUILDPLATFORM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS tools
-ARG TARGETARCH
-COPY scripts/install-recon-tools.sh /tmp/install-recon-tools.sh
-RUN sh /tmp/install-recon-tools.sh
-FROM debian:bookworm-slim
+FROM artex:local
+
+# The panel image is python:3.12-slim-bookworm; this is the sandbox-only delta
+# the panel does not carry. Everything else (nmap, hydra, john, hashcat, the
+# /out wrappers, sqlmap, metasploit, bbot, playwright) is already inherited.
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
-    bash ca-certificates curl wget dnsutils git iputils-ping jq netcat-openbsd \
-    nmap openssh-client perl python3 python3-pip procps whois masscan dirb crunch \
-    whatweb wapiti fierce hydra john socat tcpdump smbclient ldap-utils snmp \
-    proxychains4 sshpass wafw00f gobuster wfuzz sslscan testssl.sh python-is-python3 \
-    dnsrecon dnsenum python3-impacket python3-paramiko python3-scapy libpcap0.8 xz-utils \
-    hashcat binutils file openssl xxd binwalk checksec apktool mitmproxy \
-    default-jre-headless ruby ruby-dev gcc make python3-venv pipx unzip libicu72 libssl3; \
+      bash procps perl masscan dirb crunch whatweb wapiti fierce socat tcpdump \
+      smbclient ldap-utils snmp proxychains4 wafw00f gobuster wfuzz sslscan \
+      testssl.sh dnsrecon dnsenum libpcap0.8 python-is-python3; \
     rm -rf /var/lib/apt/lists/*; \
-    groupadd -g 10001 exec; \
-    useradd -u 10001 -g 10001 -d /home/exec -m -s /bin/bash exec; \
     mkdir -p /workspace /app/data/tasks /home/exec; \
     chown -R 10001:10001 /workspace /home/exec /app/data; \
     find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 
-# Node 22 (bookworm's apt node is 18) from the official tarball, same pin and
-# digest as the panel image. Agents need it for JS analysis and browser tooling.
-ARG TARGETARCH
-ARG NODE_VERSION=22.23.4
-ARG NODE_SHA256_AMD64=1805bcd35e6815559bd2eb97db438d3fdb0eb3a5e6a977b7c1badca76337e9ce
-ARG NODE_SHA256_ARM64=6287aa46b6c375d816e63ae66d024fbbfd70404825aabdfdf898a970871d2f4b
-RUN set -eux; \
-    case "${TARGETARCH:-amd64}" in \
-      amd64) NODE_ARCH=x64; want="$NODE_SHA256_AMD64" ;; \
-      arm64) NODE_ARCH=arm64; want="$NODE_SHA256_ARM64" ;; \
-      *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
-    esac; \
-    base="https://nodejs.org/dist/v${NODE_VERSION}"; \
-    asset="node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz"; \
-    curl -fsSL "$base/$asset" -o "/tmp/$asset"; \
-    got="$(sha256sum "/tmp/$asset" | cut -d' ' -f1)"; \
-    [ "$want" = "$got" ] || { echo "checksum mismatch for $asset" >&2; exit 1; }; \
-    tar -xJf "/tmp/$asset" -C /usr/local --strip-components=1 --no-same-owner; \
-    rm -f "/tmp/$asset"; \
-    node --version; npm --version
-# Browser automation for JS-heavy targets: Playwright with its Chromium and system
-# dependencies, plus Puppeteer with its own pinned Chrome. Browsers and global
-# modules live under /opt, world-readable for uid 10001 and outside the read-only
-# rootfs write paths. Agents launch with --no-sandbox (setuid bits are stripped).
-ARG PLAYWRIGHT_VERSION=1.64.1
-ARG PUPPETEER_VERSION=26.0.0
-ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
-    PUPPETEER_CACHE_DIR=/opt/puppeteer \
-    NODE_PATH=/usr/local/lib/node_modules
-RUN set -eux; \
-    mkdir -p /opt/ms-playwright /opt/puppeteer; \
-    npm install -g "playwright@${PLAYWRIGHT_VERSION}" "puppeteer@${PUPPETEER_VERSION}" "@playwright/cli@0.1.22"; \
-    playwright install --with-deps chromium; \
-    chmod -R a+rX /opt/ms-playwright /opt/puppeteer; \
-    node -e "require('puppeteer')"; \
-    playwright --version; \
-    playwright-cli --version; \
-    rm -rf /var/lib/apt/lists/*
-# Scripts and wordlists the prompts reference (e.g. /app/skills/api-recon/wordlists).
-COPY skills/ /app/skills/
-# Python libraries the usual recon/parse one-liners import; no pip at runtime.
-RUN pip3 install --no-cache-dir --break-system-packages \
-      requests aiohttp beautifulsoup4 lxml pyyaml jinja2 dirsearch==0.5.0 arjun==2.2.7
-COPY --from=tools /out/ /usr/local/bin/
-COPY --from=tools /opt/sqlmap /opt/sqlmap
-COPY --from=tools /opt/exploitdb /opt/exploitdb
-COPY --from=tools /opt/nuclei-templates /opt/nuclei-templates
-# metasploit bundle is amd64-only; the tools stage skips it on arm64.
-COPY --from=tools /opt/metasploit-framework /opt/metasploit-framework
-# Skill-named tooling. Each dir is created by the tools stage on every arch
-# (empty where the publisher has no arm64 build), so these COPYs never fail.
-COPY --from=tools /opt/jadx /opt/jadx
-COPY --from=tools /opt/ysoserial /opt/ysoserial
-COPY --from=tools /opt/wordlists /opt/wordlists
-COPY --from=tools /opt/pytools /opt/pytools
-COPY --from=tools /opt/donpapi /opt/donpapi
-COPY --from=tools /opt/pipx /opt/pipx
-COPY --from=tools /opt/gopherus /opt/gopherus
-COPY --from=tools /opt/ssrfmap /opt/ssrfmap
-COPY --from=tools /opt/enum4linux-ng /opt/enum4linux-ng
-COPY --from=tools /opt/jwt_tool /opt/jwt_tool
-COPY --from=tools /opt/netexec /opt/netexec
-COPY --from=tools /opt/sstimap /opt/sstimap
-COPY --from=tools /opt/commix /opt/commix
-COPY --from=tools /opt/smuggler /opt/smuggler
-COPY --from=tools /opt/cloud_enum /opt/cloud_enum
-# pwsh + Monkey365: /usr/local/bin/pwsh is a symlink into /opt/pwsh, so the tree
-# must exist here too. Monkey365 is imported by absolute path from /opt.
-COPY --from=tools /opt/pwsh /opt/pwsh
-COPY --from=tools /opt/monkey365 /opt/monkey365
-# bbot recursive recon orchestrator: skills/bbot-recon names it, so the sandbox
-# must actually have it. Same pinned hashed lock as the panel image, own venv.
-# Module deps preinstalled (--install-all-deps) because runtime egress is
-# allowlisted and pip would fail. Config dir is $HOME/.config/bbot, and HOME is
-# a writable tmpfs at runtime, so bbot regenerates defaults there on first run.
-# arm64: bbot's retirejs Node and gowitness Chrome are x86-64; the gowitness
-# module fails soft on arm64 rather than being wired to a chrome_path.
-ARG BBOT_VERSION=3.0.2
-COPY requirements-bbot.lock /tmp/requirements-bbot.lock
-RUN set -eux; \
-    python3 -m venv /opt/bbot; \
-    /opt/bbot/bin/pip install --no-cache-dir --require-hashes -r /tmp/requirements-bbot.lock; \
-    /opt/bbot/bin/python -c 'import bbot, sys; assert bbot.__version__ == sys.argv[1], bbot.__version__' "$BBOT_VERSION"; \
-    rm -f /tmp/requirements-bbot.lock; \
-    ln -s /opt/bbot/bin/bbot /usr/local/bin/bbot; \
-    bbot -y --install-all-deps; \
-    bbot --version >/dev/null; \
-    chmod -R a+rX /opt/bbot
+# Worker-only python helpers the panel does not install.
+RUN pip install --no-cache-dir --break-system-packages \
+      aiohttp==3.11.11 \
+      dirsearch==0.5.0 \
+      arjun==2.2.7
+
+# api-recon/scripts/runtime_harvest.js requires puppeteer-core (pinned in that
+# skill's package.json); the panel only ships playwright. NODE_PATH is what makes
+# a global require resolve. No bundled Chromium: the script passes executablePath
+# explicitly and the playwright chromium is already in the image.
+ARG PUPPETEER_CORE_VERSION=23.11.1
+ENV NODE_PATH=/usr/local/lib/node_modules \
+    PUPPETEER_SKIP_DOWNLOAD=true
+RUN npm install -g "puppeteer-core@${PUPPETEER_CORE_VERSION}" \
+    && node -e "require('puppeteer-core')" \
+    && rm -rf /root/.npm
+
 COPY --from=wrap-build /out/artex-exec-wrap /usr/local/bin/artex-exec-wrap
-RUN chmod 0755 /usr/local/bin/artex-exec-wrap; \
-    ln -s /opt/sqlmap/sqlmap.py /usr/local/bin/sqlmap; \
-    ln -s /usr/bin/testssl /usr/local/bin/testssl.sh; \
-    ln -s /opt/exploitdb/searchsploit /usr/local/bin/searchsploit; \
-    ln -s /opt/metasploit-framework/bin/msfconsole /usr/local/bin/msfconsole; \
-    ln -s /opt/metasploit-framework/bin/msfvenom /usr/local/bin/msfvenom; \
-    mkdir -p /usr/share/wordlists; \
-    ln -s /opt/wordlists/rockyou.txt /usr/share/wordlists/rockyou.txt; \
-    nuclei -version >/dev/null; httpx -version >/dev/null; subfinder -version >/dev/null; \
-    amass -version >/dev/null; dnsx -version >/dev/null; naabu -version >/dev/null; \
-    tlsx -version >/dev/null; cdncheck -version >/dev/null; \
-    katana -version >/dev/null; ffuf -V >/dev/null; dalfox --version >/dev/null; sqlmap --version >/dev/null; \
+# The panel already links sqlmap, searchsploit, msfconsole, msfvenom and rockyou;
+# -f so the inherited links are not a "File exists" failure. testssl is the one
+# the panel does not carry.
+RUN set -eux; \
+    chmod 0755 /usr/local/bin/artex-exec-wrap; \
+    tssl="$(command -v testssl.sh || command -v testssl)"; \
+    [ -n "$tssl" ] || { echo "testssl not installed" >&2; exit 1; }; \
+    ln -sf "$tssl" /usr/local/bin/testssl; \
+    ln -sf "$tssl" /usr/local/bin/testssl.sh; \
     test "$(nuclei -tl -silent -duc | wc -l)" -gt 10000; \
     for b in curl nmap nuclei httpx subfinder katana amass ffuf dalfox sqlmap whatweb wapiti fierce \
-    wafw00f hydra john socat masscan dirb crunch proxychains4 sshpass gobuster \
-    wfuzz sslscan testssl dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun python3 jq node npm playwright searchsploit \
-    hashcat xxd binwalk checksec apktool mitmproxy java ruby gcc make pipx unzip \
-    interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection \
-    sstimap commix smuggler cloud_enum subjack linpeas sliver-server sliver-client certipy bloodhound-python \
-    bbot chisel ligolo-agent ligolo-proxy \
-    secretsdump dpapi dpapidump getST getTGT GetNPUsers GetUserSPNs ticketer ticketConverter \
-    goldenPac raiseChild regsecrets reg dacledit owneredit rbcd addcomputer changepasswd \
-    lookupsid samrdump wmiexec psexec smbclient ntlmrelayx mssqlclient pypykatz lsassy donpapi \
-    pwsh monkey365; do \
-    command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }; done; \
+             wafw00f hydra john socat masscan dirb crunch proxychains4 sshpass gobuster \
+             wfuzz sslscan testssl dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun python3 jq node npm playwright searchsploit \
+             hashcat xxd binwalk checksec apktool mitmproxy java ruby gcc make pipx unzip \
+             interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection; do \
+      command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }; done; \
     test -f /usr/local/bin/winPEASx64.exe; \
     test -f /usr/local/bin/mimikatz.exe; test -f /usr/local/bin/mimikatz32.exe; \
-    # metasploit is amd64-only; HOME must be writable for its config root.
     if [ "$(dpkg --print-architecture)" = amd64 ]; then \
       HOME=/tmp msfconsole --version >/dev/null; \
       HOME=/tmp searchsploit --help >/dev/null; \
       command -v kerbrute >/dev/null; \
     fi; \
     python3 -c "import aiohttp"; \
+    node -e "require('puppeteer-core')"; \
     test -x /opt/donpapi/bin/donpapi; \
     test -f /app/skills/api-recon/wordlists/api.txt; \
     test -s /usr/share/wordlists/rockyou.txt; \
@@ -165,9 +88,12 @@ RUN chmod 0755 /usr/local/bin/artex-exec-wrap; \
 
 USER 10001:10001
 WORKDIR /workspace
+# The panel's ENTRYPOINT is the daemon; the worker is a sleep container.
+ENTRYPOINT []
 ENV HOME=/home/exec \
     LANG=C.UTF-8 \
     TERM=xterm \
     NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates \
-    DISABLE_NUCLEI_TEMPLATES_PUBLIC_DOWNLOAD=true
+    DISABLE_NUCLEI_TEMPLATES_PUBLIC_DOWNLOAD=true \
+    BBOT_CONFIG_DIR=/root/.config/bbot
 CMD ["sleep", "infinity"]

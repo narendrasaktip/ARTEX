@@ -243,7 +243,7 @@ update_docker(){
     done
     test -f /usr/local/bin/winPEASx64.exe
     test -f /usr/local/bin/mimikatz.exe; test -f /usr/local/bin/mimikatz32.exe
-    node -e "require(\"puppeteer\")"
+    node -e "require(\"puppeteer-core\")"
     python3 -c "import aiohttp"
     test -f /app/skills/api-recon/wordlists/api.txt' >/dev/null
   repair_forked_migrations
