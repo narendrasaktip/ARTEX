@@ -233,11 +233,13 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright
 # (requirements-bbot.lock, generated for CPython 3.11 so the same lock serves this
 # image and the worker's bookworm python3.11).
 #
-# deps.behavior.install is off. bbot's --install-all-deps re-downloads nuclei,
-# subfinder, httpx, naabu, gowitness and a node bundle into ~/.bbot/tools: several
-# GB of tools this image already has on PATH, and the layer that ran a 50 GB disk
-# out of space. With install off bbot resolves them from PATH. gowitness needs a
-# chrome on PATH, so the playwright chromium installed above is linked in.
+# deps.behavior is `disable` (an enum: abort_on_failure, retry_failed,
+# ignore_failed, disable, force_install — not a map). bbot's dependency install
+# re-downloads nuclei, subfinder, httpx, naabu, gowitness and a node bundle into
+# ~/.bbot/tools: several GB of tools this image already has on PATH, and the
+# layer that ran a 50 GB disk out of space. Disabled, bbot resolves them from
+# PATH. gowitness needs a chrome on PATH, so the playwright chromium installed
+# above is linked in.
 ARG BBOT_VERSION=3.0.2
 COPY requirements-bbot.lock /tmp/requirements-bbot.lock
 RUN set -eux; \
@@ -247,7 +249,7 @@ RUN set -eux; \
     rm -f /tmp/requirements-bbot.lock; \
     ln -s /opt/bbot/bin/bbot /usr/local/bin/bbot; \
     mkdir -p /root/.config/bbot; \
-    printf 'deps:\n  behavior:\n    install: false\n' > /root/.config/bbot/bbot.yml; \
+    printf 'deps:\n  behavior: disable\n' > /root/.config/bbot/bbot.yml; \
     chmod -R a+rwX /root/.config/bbot; \
     chrome="$(find /root/.cache/ms-playwright -type f -name chrome -path '*chrome-linux*' | head -1)"; \
     [ -n "$chrome" ] || { echo "no playwright chromium to link for bbot gowitness" >&2; exit 1; }; \
