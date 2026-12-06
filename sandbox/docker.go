@@ -486,29 +486,37 @@ func (b *DockerBackend) resolveHostAuditRoot(ctx context.Context) string {
 	return b.cfg.HostAuditRoot
 }
 
-// workspaceSub is the directory a sandbox task id lives under, below the
-// workspace root. Task ids are numeric; a conversation chat has no task and owns
-// "conv-<id>", whose run directory is a session directory instead.
-func workspaceSub(taskID string) string {
-	if strings.HasPrefix(taskID, "conv-") {
-		return "sessions"
-	}
-	return "tasks"
+// isConvTask reports whether the sandbox task id belongs to a conversation chat.
+// A conversation has no task and owns "conv-<id>", whose run directory is a
+// session directory: sessions/ is a sibling of the tasks/ workspace root, not a
+// child of it.
+func isConvTask(taskID string) bool {
+	return strings.HasPrefix(taskID, "conv-")
 }
 
 // panelWorkspacePath is where the worker sees the task's workspace: the panel
 // path the prompts and skills address files by.
 func panelWorkspacePath(taskID string) string {
-	return "/app/data/" + workspaceSub(taskID) + "/" + taskID
+	if isConvTask(taskID) {
+		return "/app/data/sessions/" + taskID
+	}
+	return "/app/data/tasks/" + taskID
 }
 
 // panelSpillPath is where the worker sees the task's command-output spill.
 func panelSpillPath(taskID string) string {
-	return "/app/data/spill/" + workspaceSub(taskID) + "/" + taskID
+	if isConvTask(taskID) {
+		return "/app/data/spill/sessions/" + taskID
+	}
+	return "/app/data/spill/tasks/" + taskID
 }
 
 func (b *DockerBackend) hostTaskDir(ctx context.Context, taskID string) string {
-	return filepath.Join(b.resolveHostWorkspaceRoot(ctx), workspaceSub(taskID), taskID)
+	root := b.resolveHostWorkspaceRoot(ctx)
+	if isConvTask(taskID) {
+		return filepath.Join(filepath.Dir(root), "sessions", taskID)
+	}
+	return filepath.Join(root, taskID)
 }
 
 // hostTrafficCADir is the recording proxy's CA directory on the host. The
@@ -523,15 +531,26 @@ func (b *DockerBackend) hostTrafficCADir(ctx context.Context) string {
 // to read it back with Bash, so the worker needs it mounted at the same panel
 // path. Without the mount every spill read is "No such file or directory".
 func (b *DockerBackend) hostSpillDir(ctx context.Context, taskID string) string {
-	return filepath.Join(filepath.Dir(b.resolveHostWorkspaceRoot(ctx)), "spill", workspaceSub(taskID), taskID)
+	sub := "tasks"
+	if isConvTask(taskID) {
+		sub = "sessions"
+	}
+	return filepath.Join(filepath.Dir(b.resolveHostWorkspaceRoot(ctx)), "spill", sub, taskID)
 }
 
 func (b *DockerBackend) localTaskDir(taskID string) string {
-	return filepath.Join(b.cfg.WorkspaceRoot, workspaceSub(taskID), taskID)
+	if isConvTask(taskID) {
+		return filepath.Join(filepath.Dir(b.cfg.WorkspaceRoot), "sessions", taskID)
+	}
+	return filepath.Join(b.cfg.WorkspaceRoot, taskID)
 }
 
 func (b *DockerBackend) localSpillDir(taskID string) string {
-	return filepath.Join(filepath.Dir(b.cfg.WorkspaceRoot), "spill", workspaceSub(taskID), taskID)
+	sub := "tasks"
+	if isConvTask(taskID) {
+		sub = "sessions"
+	}
+	return filepath.Join(filepath.Dir(b.cfg.WorkspaceRoot), "spill", sub, taskID)
 }
 
 func (b *DockerBackend) hostAuditDir(ctx context.Context, taskID string) string {
