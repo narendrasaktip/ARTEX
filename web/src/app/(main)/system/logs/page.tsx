@@ -255,6 +255,11 @@ export default function LogsPage() {
             filtered.map((l) => {
               const body =
                 l.tag && l.text.startsWith("[" + l.tag + "]") ? l.text.slice(l.tag.length + 2).trimStart() : l.text;
+              // Failure lines carry "header\n<input>\n[Output ✕]\n<error>": keep the
+              // header on the row and box the input + error so the cause is readable.
+              const cut = body.indexOf("\n");
+              const head = cut < 0 ? body : body.slice(0, cut);
+              const rest = cut < 0 ? "" : body.slice(cut + 1);
               return (
                 <div key={l.seq} className="flex items-start gap-2 px-1 py-0.5 hover:bg-muted/40">
                   <span className={cn("mt-1.5 size-1.5 shrink-0 rounded-full", levelDot[l.level])} />
@@ -262,7 +267,14 @@ export default function LogsPage() {
                   {l.tag && (
                     <span className="shrink-0 rounded bg-muted px-1 text-[10px] text-foreground/70">{l.tag}</span>
                   )}
-                  <span className={cn("min-w-0 whitespace-pre-wrap break-words", levelTone[l.level])}>{body}</span>
+                  <div className="min-w-0 flex-1">
+                    <span className={cn("whitespace-pre-wrap break-words", levelTone[l.level])}>{head}</span>
+                    {rest && (
+                      <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded border bg-muted/40 p-1.5 text-[11px]">
+                        {rest}
+                      </pre>
+                    )}
+                  </div>
                 </div>
               );
             })
