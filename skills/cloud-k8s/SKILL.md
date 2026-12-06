@@ -15,6 +15,8 @@ Companion to `api-security` and `ssrf`. Standing finding quality gates apply —
 
 ## Phase 1: exposed control plane
 
+`TARGET` below is a placeholder — substitute the in-scope host you are testing.
+
 ```bash
 # anonymous API server
 curl -sk https://TARGET:6443/version

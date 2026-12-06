@@ -345,12 +345,12 @@ func (s *Server) poolChain(headID int64, headProv llm.Provider, headCfg agent.Co
 	return pool
 }
 
-// poolForActive wraps the globally-active provider in the failover chain. Returns
-// prov unchanged when failover is off or there's nothing to fall back to.
+// poolForActive wraps the globally-active provider in the failover chain. Falls
+// back to a bare concurrency cap when there is no chain to build.
 func (s *Server) poolForActive(activeID int64, prov llm.Provider, cfg agent.Config) llm.Provider {
 	pool := s.poolChain(activeID, prov, cfg)
 	if pool == nil {
-		return prov
+		return s.capProvider(activeID, prov, cfg)
 	}
 	names := make([]string, 0, len(pool.Members()))
 	for _, m := range pool.Members() {
@@ -363,15 +363,52 @@ func (s *Server) poolForActive(activeID int64, prov llm.Provider, cfg agent.Conf
 // poolForBinding wraps a BOUND profile's provider so it falls back to the chain.
 // Only active when both the failover master switch and the bound-fallback switch
 // are on; otherwise a bound profile stays exclusive (fails hard), which is the
-// default and the documented precedence.
+// default and the documented precedence. The concurrency cap applies either way.
 func (s *Server) poolForBinding(id int64, prov llm.Provider, cfg agent.Config) llm.Provider {
-	if s.m == nil || !s.m.LLMPoolEnabled() || !s.m.LLMPoolBindFallback() {
+	if s.m != nil && s.m.LLMPoolEnabled() && s.m.LLMPoolBindFallback() {
+		if pool := s.poolChain(id, prov, cfg); pool != nil {
+			return pool
+		}
+	}
+	return s.capProvider(id, prov, cfg)
+}
+
+// capProvider wraps prov in a one-member pool so the per-profile concurrency cap
+// applies even with no failover chain — a single-profile install, or failover
+// switched off. Without it MaxConcurrent never takes effect (it lives on
+// llmpool.Member, which only exists inside a Pool) and the engine fires every
+// worker at once; gateways that freeze a key above a few simultaneous requests
+// answer 403 API_KEY_FROZEN and the whole run dies as model_error. Returns prov
+// unchanged when the cap is unlimited.
+//
+// The wrapper is cached per profile: the semaphore lives on the Member, so a
+// fresh pool per call would hand out a fresh semaphore and cap nothing.
+func (s *Server) capProvider(id int64, prov llm.Provider, cfg agent.Config) llm.Provider {
+	n := llmMaxConcurrent()
+	if n == 0 {
 		return prov
 	}
-	if pool := s.poolChain(id, prov, cfg); pool != nil {
-		return pool
+	s.provCacheMu.Lock()
+	if p := s.capByProfile[id]; p != nil {
+		s.provCacheMu.Unlock()
+		return p
 	}
-	return prov
+	s.provCacheMu.Unlock()
+	pool := llmpool.New([]*llmpool.Member{{
+		ID: id, Rank: llmpool.RankActive, WindowTokens: cfg.ContextWindowTokens(),
+		Prov: prov, MaxConcurrent: n,
+	}}, s.llmHealth)
+	if pool == nil {
+		return prov
+	}
+	s.provCacheMu.Lock()
+	if p := s.capByProfile[id]; p != nil { // lost the race → keep the winner
+		s.provCacheMu.Unlock()
+		return p
+	}
+	s.capByProfile[id] = pool
+	s.provCacheMu.Unlock()
+	return pool
 }
 
 // LLMPoolMemberStatus is one chain entry as shown in the UI.

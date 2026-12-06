@@ -241,70 +241,97 @@ func (p *EgressPolicy) resolve(ctx context.Context, host string) ([]netip.Addr, 
 // a domain name, checks every resolved IP against default-deny/private/metadata/IPv6
 // rules, and returns the pinned IP address to dial directly (zero rebinding window).
 func (p *EgressPolicy) ResolveAndCheck(ctx context.Context, host string) (netip.Addr, error) {
+	addrs, err := p.resolveAllowed(ctx, host)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	return addrs[0], nil
+}
+
+// resolveAllowed is ResolveAndCheck returning every permitted address, in DNS
+// order. A CDN host routinely resolves to several IPs and one of them can be a
+// blackhole (SYN dropped, no RST) — html.duckduckgo.com did exactly that from one
+// datacenter while its sibling IPs answered fine. Dialing only the first address
+// turned that into a 20s context deadline on every search, so the dialer walks
+// the list instead.
+func (p *EgressPolicy) resolveAllowed(ctx context.Context, host string) ([]netip.Addr, error) {
 	h := strings.TrimSpace(host)
 	h = strings.TrimPrefix(strings.TrimSuffix(h, "]"), "[")
 	if h == "" {
-		return netip.Addr{}, errors.New("egress denied: empty host")
+		return nil, errors.New("egress denied: empty host")
 	}
 
 	// Literal IP target: allowed ONLY if explicitly in ARTEX_SCOPE_CIDRS.
 	if addr, err := netip.ParseAddr(h); err == nil {
 		addr = addr.Unmap()
 		if !p.ipInScopeCIDR(addr) {
-			return addr, fmt.Errorf("egress denied: IP %s is not in task scope CIDRs%s", addr, egressScopeHint)
+			return nil, fmt.Errorf("egress denied: IP %s is not in task scope CIDRs%s", addr, egressScopeHint)
 		}
-		return addr, nil
+		return []netip.Addr{addr}, nil
 	}
 
 	// Domain target: must match ARTEX_SCOPE_DOMAINS.
 	if !p.domainAllowed(h) {
-		return netip.Addr{}, fmt.Errorf("egress denied: domain %q is not in task scope%s", h, egressScopeHint)
+		return nil, fmt.Errorf("egress denied: domain %q is not in task scope%s", h, egressScopeHint)
 	}
 
 	addrs, err := p.resolve(ctx, h)
 	if err != nil || len(addrs) == 0 {
-		return netip.Addr{}, fmt.Errorf("egress denied: dns lookup failed for %q: %v", h, err)
+		return nil, fmt.Errorf("egress denied: dns lookup failed for %q: %v", h, err)
 	}
+	// In-scope addresses first, then other public ones. Private/metadata/IPv6
+	// addresses stay out of the dial list: a host that resolves to IMDS alone is
+	// still denied (rebinding), and a CDN host that also has public addresses is
+	// dialed on those. The list is ordered, not truncated — DialPinned walks it,
+	// so one blackholed CDN address no longer fails the whole request.
+	var inScope, public []netip.Addr
 	for _, addr := range addrs {
 		addr = addr.Unmap()
-		if p.ipInScopeCIDR(addr) {
-			return addr, nil
+		switch {
+		case p.ipInScopeCIDR(addr):
+			inScope = append(inScope, addr)
+		case !isDefaultDeniedAddr(addr):
+			public = append(public, addr)
 		}
-		if isDefaultDeniedAddr(addr) {
-			continue
-		}
-		return addr, nil
 	}
-	return addrs[0].Unmap(), fmt.Errorf("egress denied: %q resolved only to disallowed/private/IPv6 address %s", h, addrs[0].Unmap())
+	out := append(inScope, public...)
+	if len(out) == 0 {
+		return nil, fmt.Errorf("egress denied: %q resolved only to disallowed/private/IPv6 address %s", h, addrs[0].Unmap())
+	}
+	return out, nil
 }
 
-// DialPinned enforces the policy, pins the resolved IP, and dials directly to that IP.
+// DialPinned enforces the policy, pins the resolved IP, and dials directly to that
+// IP. When the host resolves to several permitted addresses it walks them in
+// order, so one blackholed CDN address doesn't fail the whole request.
 func (p *EgressPolicy) DialPinned(ctx context.Context, host string, port int, protocol string) (net.Conn, netip.Addr, error) {
 	if port <= 0 || port > 65535 {
 		p.logDecision(host, port, "", protocol, "deny", 0)
 		return nil, netip.Addr{}, fmt.Errorf("egress denied: invalid port %d", port)
 	}
-	addr, err := p.ResolveAndCheck(ctx, host)
+	addrs, err := p.resolveAllowed(ctx, host)
 	if err != nil {
-		ipStr := ""
-		if addr.IsValid() {
-			ipStr = addr.String()
-		}
-		p.logDecision(host, port, ipStr, protocol, "deny", 0)
-		return nil, addr, err
+		p.logDecision(host, port, "", protocol, "deny", 0)
+		return nil, netip.Addr{}, err
 	}
-	target := net.JoinHostPort(addr.String(), strconv.Itoa(port))
 	dialFn := p.Dialer
 	if dialFn == nil {
 		d := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
 		dialFn = d.DialContext
 	}
-	conn, err := dialFn(ctx, "tcp", target)
-	if err != nil {
-		p.logDecision(host, port, addr.String(), protocol, "error", 0)
-		return nil, addr, err
+	var lastErr error
+	for _, addr := range addrs {
+		conn, derr := dialFn(ctx, "tcp", net.JoinHostPort(addr.String(), strconv.Itoa(port)))
+		if derr == nil {
+			return conn, addr, nil
+		}
+		lastErr = derr
+		if ctx.Err() != nil {
+			break
+		}
 	}
-	return conn, addr, nil
+	p.logDecision(host, port, addrs[0].String(), protocol, "error", 0)
+	return nil, addrs[0], lastErr
 }
 
 func (p *EgressPolicy) logDecision(host string, port int, ip, protocol, decision string, n int64) {

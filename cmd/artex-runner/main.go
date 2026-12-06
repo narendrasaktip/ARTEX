@@ -79,6 +79,8 @@ func main() {
 		Addr:              addr,
 		Handler:           rs.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       90 * time.Second,
+		// No WriteTimeout: exec streams its body for up to MaxTimeoutMS.
 	}
 	go func() {
 		log.Printf("[runner] listening on %s (version=%s)", addr, version)

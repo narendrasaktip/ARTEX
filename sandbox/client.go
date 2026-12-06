@@ -35,9 +35,22 @@ func NewClient(baseURL, token string) *Client {
 	}
 }
 
+// defaultCallTimeout bounds the short runner calls (health, kill, delete). Exec
+// sets its own, longer deadline.
+const defaultCallTimeout = 60 * time.Second
+
 func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, out any) error {
 	if c == nil || c.baseURL == "" {
 		return fmt.Errorf("%w: runner URL is empty", ErrRunnerUnavailable)
+	}
+	// The transport has ResponseHeaderTimeout 0 and the runner writes headers
+	// only after the handler returns, so a stalled daemon would block forever.
+	// Callers that need longer (Exec) set their own deadline; a shorter one
+	// already on ctx still wins.
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, defaultCallTimeout)
+		defer cancel()
 	}
 	var body io.Reader
 	if reqBody != nil {
@@ -103,6 +116,15 @@ func (c *Client) Exec(ctx context.Context, taskID string, req ExecRequest) (Exec
 	if err := ValidateTaskID(taskID); err != nil {
 		return ExecResponse{}, err
 	}
+	// Mirror the runner's own budget (timeout_ms + 12s) plus slack for container
+	// start, so a wedged exec cannot pin the worker forever. Cancelling here
+	// propagates to the runner, which then removes the container.
+	ms := req.TimeoutMS
+	if ms <= 0 {
+		ms = DefaultTimeoutMS
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(ms)*time.Millisecond+30*time.Second)
+	defer cancel()
 	var out ExecResponse
 	err := c.doJSON(ctx, http.MethodPost, "/v1/tasks/"+url.PathEscape(taskID)+"/exec", req, &out)
 	return out, err

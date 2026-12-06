@@ -155,7 +155,10 @@ type Server struct {
 	// configured request rate. Cleared on profile edits, then repopulated by active reapply.
 	provCacheMu   sync.Mutex
 	provByProfile map[int64]*provEntry
-	provCacheGen  uint64
+	// capByProfile caches the one-member concurrency-cap wrapper per profile, so
+	// the semaphore is shared across every caller instead of rebuilt per request.
+	capByProfile map[int64]*llmpool.Pool
+	provCacheGen uint64
 
 	// llmHealth is the process-wide circuit-breaker state for LLM failover (failover pool).
 	// It deliberately lives OUTSIDE the provider caches: rebuilding the chain
@@ -216,6 +219,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},
 		provByProfile:  map[int64]*provEntry{},
+		capByProfile:   map[int64]*llmpool.Pool{},
 		taskAgents:     map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1),
 		loginLimit: newLoginLimiter(time.Now), pwdLimit: newLoginLimiter(time.Now)}
 	s.llmHealth, s.llmHealthSync = newLLMHealthRegistry(ctx, m.pg)
@@ -802,6 +806,7 @@ func (s *Server) invalidateProfileAgents() {
 	s.provCacheMu.Lock()
 	s.provCacheGen++
 	s.provByProfile = map[int64]*provEntry{}
+	s.capByProfile = map[int64]*llmpool.Pool{}
 	s.provCacheMu.Unlock()
 	s.invalidateTaskAgents()
 }

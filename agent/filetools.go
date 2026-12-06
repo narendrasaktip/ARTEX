@@ -261,6 +261,11 @@ func checkOpened(f *os.File) error {
 
 const confinedMaxLineLen = 2000
 
+// confinedMaxReadBytes bounds Read. readFile slurps the whole file, so a
+// multi-hundred-MB log in the work dir would be read into memory and then
+// thrown away by the output cap. Past this the model is pointed at Bash.
+const confinedMaxReadBytes = 8 << 20
+
 // confinedReadOutputBonus mirrors the SDK Read tool's extra output budget.
 const confinedReadOutputBonus = 1000
 
@@ -283,6 +288,9 @@ func runConfinedRead(w *workRoot, input json.RawMessage, tc *actool.ToolContext)
 	}
 	if info.IsDir() {
 		return actool.Errorf(fmt.Sprintf("Error: %s is a directory, not a file. Use LS or Glob to list its contents.", in.FilePath)), nil
+	}
+	if info.Size() > confinedMaxReadBytes {
+		return actool.Errorf(fmt.Sprintf("Error: %s is %d bytes, over the %d-byte Read limit. Use Bash (head/sed/grep) to read part of it.", in.FilePath, info.Size(), confinedMaxReadBytes)), nil
 	}
 	data, err := w.readFile(rel)
 	if err != nil {

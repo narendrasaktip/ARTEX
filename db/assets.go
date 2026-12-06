@@ -974,11 +974,12 @@ func (s *AssetStore) linkHostAssets(domain, rootDomain string, taskID int64) {
 
 // UpsertEndpointReq is the input for UpsertEndpoint.
 type UpsertEndpointReq struct {
-	URL    string
-	Method string
-	Params []map[string]any
-	IP     string // optional
-	TaskID int64
+	URL        string
+	Method     string
+	Params     []map[string]any
+	StatusCode *int   // optional; last observed response code
+	IP         string // optional
+	TaskID     int64
 }
 
 // UpsertEndpoint inserts or merges an endpoint asset. Domain, port, root_domain
@@ -1042,9 +1043,9 @@ func (s *AssetStore) UpsertEndpoint(req UpsertEndpointReq) (int64, error) {
 	err = s.tx.QueryRow(`
 INSERT INTO assets(
     type, url, method, domain, ip, port, root_domain,
-    params, company_id, company_source, task_ids, c_segment
+    params, status_code, company_id, company_source, task_ids, c_segment
 )
-VALUES ('endpoint', $1, $2, $3, $4, $5, $6, $7::jsonb[], $8, 'scope', $9::bigint[], $10::cidr)
+VALUES ('endpoint', $1, $2, $3, $4, $5, $6, $7::jsonb[], $8, $9, 'scope', $10::bigint[], $11::cidr)
 ON CONFLICT (url, method) WHERE type = 'endpoint' DO UPDATE SET
     params     = (
         SELECT ARRAY(
@@ -1053,6 +1054,7 @@ ON CONFLICT (url, method) WHERE type = 'endpoint' DO UPDATE SET
             ORDER BY (elem->>'location'), (elem->>'name'), elem::text DESC
         )
     ),
+    status_code = COALESCE(EXCLUDED.status_code, assets.status_code),
     ip         = COALESCE(EXCLUDED.ip,        assets.ip),
     c_segment  = COALESCE(EXCLUDED.c_segment, assets.c_segment),
     task_ids   = (SELECT ARRAY(SELECT DISTINCT unnest(assets.task_ids || EXCLUDED.task_ids))),
@@ -1068,7 +1070,7 @@ ON CONFLICT (url, method) WHERE type = 'endpoint' DO UPDATE SET
     last_seen  = now()
 RETURNING id`,
 		normURL, method, domainVal, ipVal, nullableInt(port), rootDomainVal,
-		paramsJSON, companyID, taskIDs, csegVal,
+		paramsJSON, req.StatusCode, companyID, taskIDs, csegVal,
 	).Scan(&id)
 	if err != nil {
 		return 0, err

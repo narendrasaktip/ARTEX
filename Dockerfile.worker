@@ -38,8 +38,12 @@ RUN set -eux; \
     find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 
 # Worker-only python helpers the panel does not install.
+# httpx (python) is here because the Go httpx binary is what `httpx` resolves to
+# on PATH, so `import httpx` in an agent-written script fails without it. The
+# python package ships no console script, so the two do not collide.
 RUN pip install --no-cache-dir --break-system-packages \
       aiohttp==3.11.11 \
+      httpx==0.28.1 \
       dirsearch==0.5.0 \
       arjun==2.2.7
 

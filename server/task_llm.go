@@ -242,8 +242,12 @@ func (r *taskLLMRuntime) currentFor(ctx context.Context) (taskLLMSelection, erro
 		if !ok {
 			return sel, fmt.Errorf("LLM profile #%d is missing or invalid", sel.profileID)
 		}
+		// Cap in-flight requests per profile even on the chain path: the chain
+		// advances on quota errors but does not throttle, so without this every
+		// worker fires at once and the gateway freezes the key (403).
+		prov = r.s.capProvider(sel.profileID, prov, cfg)
 		sel.provider, sel.retry = prov, cfg.Retry
-		sel.healthProfileID = sel.profileID // chain selections never go through the Pool
+		sel.healthProfileID = healthIDFor(prov, sel.profileID)
 		return sel, nil
 	}
 	prov, cfg, id, ok := r.s.globalProviderWithProfile()

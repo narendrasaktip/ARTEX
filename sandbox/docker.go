@@ -328,6 +328,66 @@ func (b *DockerBackend) startContainer(ctx context.Context, id string) error {
 	return nil
 }
 
+// waitProxyReady blocks until the egress proxy container accepts TCP on its
+// HTTP port. Docker's /start returns as soon as the process is spawned, so
+// without this the worker's first request races the listener and fails with
+// "connection refused" on a brand-new task.
+//
+// A 200 with an empty address means Docker has not attached the container yet,
+// so the gate keeps polling. A failed inspect means the address can never be
+// learned, so the gate returns at once and the task proceeds exactly as it did
+// before the gate existed — better than failing the task on a missing inspect.
+func (b *DockerBackend) waitProxyReady(ctx context.Context, id, netName string) error {
+	deadline := time.Now().Add(proxyReadyTimeout)
+	for {
+		ip, ok := b.containerIP(ctx, id, netName)
+		if !ok {
+			return nil
+		}
+		if ip != "" {
+			c, err := net.DialTimeout("tcp", net.JoinHostPort(ip, strconv.Itoa(DefaultProxyPort)), time.Second)
+			if err == nil {
+				_ = c.Close()
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("egress proxy %s did not accept connections on :%d within %s", id, DefaultProxyPort, proxyReadyTimeout)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+const proxyReadyTimeout = 10 * time.Second
+
+// containerIP returns the container's address on netName and whether the
+// inspect itself succeeded. ok=false means the address is unknowable.
+func (b *DockerBackend) containerIP(ctx context.Context, id, netName string) (string, bool) {
+	resp, err := b.dockerDo(ctx, http.MethodGet, "/containers/"+url.PathEscape(id)+"/json", nil)
+	if err != nil {
+		return "", false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", false
+	}
+	var info struct {
+		NetworkSettings struct {
+			Networks map[string]struct {
+				IPAddress string `json:"IPAddress"`
+			} `json:"Networks"`
+		} `json:"NetworkSettings"`
+	}
+	if json.NewDecoder(resp.Body).Decode(&info) != nil {
+		return "", false
+	}
+	return info.NetworkSettings.Networks[netName].IPAddress, true
+}
+
 func (b *DockerBackend) createContainer(ctx context.Context, name string, spec map[string]any) (string, error) {
 	resp, err := b.dockerDo(ctx, http.MethodPost, "/containers/create?name="+url.QueryEscape(name), spec)
 	if err != nil {
@@ -486,6 +546,10 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 
 	if tc.scopeHash == sh {
 		proxyOK := tc.proxyID != "" && b.startContainer(ctx, tc.proxyID) == nil
+		if proxyOK {
+			// A restarted proxy needs the same readiness gate as a fresh one.
+			proxyOK = b.waitProxyReady(ctx, tc.proxyID, netName) == nil
+		}
 		if !proxyOK && tc.proxyID != "" {
 			b.removeContainer(ctx, tc.proxyID)
 			tc.proxyID = ""
@@ -595,6 +659,14 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 			return nil, err
 		}
 		if err := b.startContainer(ctx, pid); err != nil {
+			b.removeContainer(ctx, pid)
+			return nil, err
+		}
+		// The worker's *_PROXY env points at this container by name. Docker
+		// reports the container started before the Go process has bound :3128,
+		// so the first tool of a fresh task races the listener and dies with
+		// "connection refused" — which reads as a broken tool, not a slow start.
+		if err := b.waitProxyReady(ctx, pid, netName); err != nil {
 			b.removeContainer(ctx, pid)
 			return nil, err
 		}

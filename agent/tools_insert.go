@@ -105,8 +105,8 @@ type assetInputItem struct {
 	// ---- service (http) ----
 	URL           string           `json:"url"`
 	Technologies  []string         `json:"technologies"`
-	StatusCode    *int             `json:"status_code"`
-	ContentLength *int64           `json:"content_length"`
+	StatusCode    *flexInt         `json:"status_code"`
+	ContentLength *flexInt         `json:"content_length"`
 	PageTitle     string           `json:"page_title"`
 	FaviconMMH3   string           `json:"favicon_mmh3"`
 	Auth          []map[string]any `json:"auth"`
@@ -120,6 +120,46 @@ type assetInputItem struct {
 	// ---- endpoint ----
 	Method string           `json:"method"`
 	Params []map[string]any `json:"params"`
+}
+
+// flexInt accepts a JSON number or a numeric string. Models routinely send
+// "200" for status_code; a plain *int rejects the whole item and the asset is
+// lost, so the two numeric service fields decode leniently.
+type flexInt int
+
+func (f *flexInt) UnmarshalJSON(b []byte) error {
+	s := strings.Trim(strings.TrimSpace(string(b)), `"`)
+	if s == "" || s == "null" {
+		return nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return fmt.Errorf("not an integer: %s", string(b))
+	}
+	*f = flexInt(n)
+	return nil
+}
+
+// flexIntPtr wraps a plain int/int64 for the asset input struct.
+func flexIntPtr[T int | int64](v T) *flexInt {
+	f := flexInt(v)
+	return &f
+}
+
+func (f *flexInt) intPtr() *int {
+	if f == nil {
+		return nil
+	}
+	v := int(*f)
+	return &v
+}
+
+func (f *flexInt) int64Ptr() *int64 {
+	if f == nil {
+		return nil
+	}
+	v := int64(*f)
+	return &v
 }
 
 // insertAssetsRuleLoadFailure refuses the whole insert_assets call when
@@ -212,11 +252,14 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 					"app_icp":     str("application ICP registration (optional)"),
 					"company_id":  intp("owning company id (optional for app type; an app cannot be auto-attributed via scope, so specify it explicitly. The id is returned by add_company_scope)"),
 					// service (http)
-					"url":         str("full URL, including scheme and port (required for HTTP service; service_type is auto-set to http)"),
-					"status_code": intp("HTTP response status code, e.g. 200/301/403/404 (optional)"),
+					"url": str("full URL, including scheme and port (required for HTTP service; service_type is auto-set to http)"),
+					"status_code": map[string]any{
+						"type":        []string{"integer", "string"},
+						"description": "HTTP response status code, e.g. 200/301/403/404 (optional; number or numeric string)",
+					},
 					"content_length": map[string]any{
-						"type":        "integer",
-						"description": "HTTP response body size in bytes (optional)",
+						"type":        []string{"integer", "string"},
+						"description": "HTTP response body size in bytes (optional; number or numeric string)",
 					},
 					"page_title":   str("page <title> content (optional)"),
 					"favicon_mmh3": str("favicon MMH3 hash (optional)"),
@@ -351,8 +394,8 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 						id, err = t.as.UpsertHTTPService(db.UpsertHTTPServiceReq{
 							URL:           item.URL,
 							Technologies:  item.Technologies,
-							StatusCode:    item.StatusCode,
-							ContentLength: item.ContentLength,
+							StatusCode:    item.StatusCode.intPtr(),
+							ContentLength: item.ContentLength.int64Ptr(),
 							PageTitle:     item.PageTitle,
 							FaviconMMH3:   item.FaviconMMH3,
 							Auth:          item.Auth,
@@ -372,11 +415,12 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 
 				case "endpoint":
 					id, err = t.as.UpsertEndpoint(db.UpsertEndpointReq{
-						URL:    item.URL,
-						Method: item.Method,
-						Params: item.Params,
-						IP:     item.ServiceIP,
-						TaskID: taskID,
+						URL:        item.URL,
+						Method:     item.Method,
+						Params:     item.Params,
+						StatusCode: item.StatusCode.intPtr(),
+						IP:         item.ServiceIP,
+						TaskID:     taskID,
 					})
 
 				default:

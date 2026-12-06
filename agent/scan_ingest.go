@@ -407,10 +407,10 @@ func (s *scanIngest) addHttpx(line []byte) {
 		}
 	}
 	if r.StatusCode > 0 {
-		item.StatusCode = &r.StatusCode
+		item.StatusCode = flexIntPtr(r.StatusCode)
 	}
 	if r.ContentLength > 0 {
-		item.ContentLength = &r.ContentLength
+		item.ContentLength = flexIntPtr(r.ContentLength)
 	}
 	s.Assets = append(s.Assets, item)
 	s.note("urls", fmt.Sprintf("%s %d", u, r.StatusCode))
@@ -494,10 +494,10 @@ func (s *scanIngest) addFfuf(raw json.RawMessage) {
 	s.urls[u] = true
 	item := assetInputItem{Type: "service", URL: u}
 	if r.Status > 0 {
-		item.StatusCode = &r.Status
+		item.StatusCode = flexIntPtr(r.Status)
 	}
 	if r.Length > 0 {
-		item.ContentLength = &r.Length
+		item.ContentLength = flexIntPtr(r.Length)
 	}
 	s.Assets = append(s.Assets, item)
 	s.note("urls", fmt.Sprintf("%s %d", u, r.Status))

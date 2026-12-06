@@ -72,6 +72,17 @@ For blind XSS, use an interactsh or webhook URL as the payload body and watch fo
 - BeEF-style hooking only when the engagement wants a persistent console; otherwise a `fetch` beacon is enough
 - DOM XSS: prove the source→sink path in the JS, then the payload that reaches it
 
+## Tools
+
+`dalfox` is the automated pass; it is a **tool, not a skill** — run it through Bash. v3 takes the target positionally and has no `-u`/`--url`/`--target`:
+
+```bash
+dalfox scan "https://host/search?q=1" -o dalfox.txt --silence
+dalfox scan "https://host/search?q=1" --waf-bypass --deep-domxss
+```
+
+Output is `-o FILE`, quiet is `--silence` (not `--silent`), the WAF flag is `--waf-bypass` (there is no `--cloudflare-bypass`). `playwright-cli` is the proof step, `curl` only the reflection check.
+
 ## Completion self-check
 
 - [ ] The context is named and the payload matches it

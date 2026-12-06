@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net"
+	"net/netip"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -61,6 +64,20 @@ func (s *Server) checkSandboxReady(ctx context.Context) error {
 		return fmt.Errorf("cannot start task: %w (health ok=%v docker=%v)", sandbox.ErrDockerUnavailable, h.OK, h.Docker)
 	}
 	return nil
+}
+
+// toolAssetDomains are hosts the worker image itself needs but that are never
+// part of a target's scope: package indexes, tool release/asset downloads, and
+// the passive-recon data sources the skills call. Without them every `pip
+// install`, `go install`, tool bootstrap, and recon API call is denied by the
+// egress proxy and the skill fails with a misleading "network error".
+var toolAssetDomains = []string{
+	"pypi.org", "files.pythonhosted.org", "github.com", "raw.githubusercontent.com",
+	"objects.githubusercontent.com", "codeload.github.com", "api.github.com",
+	"proxy.golang.org", "sum.golang.org", "storage.googleapis.com",
+	"data.iana.org", "www.sitedossier.com", "api.gleif.org", "rapiddns.io",
+	"web.archive.org", "crt.sh", "otx.alienvault.com", "urlscan.io",
+	"api.hackertarget.com", "dns.bufferover.run", "api.certspotter.com",
 }
 
 // taskSandboxRunInfo builds the per-task sandbox metadata (including scope
@@ -161,5 +178,68 @@ func taskSandboxRunInfo(pg *db.DB, dataDir, taskID string) agent.SandboxRunInfo 
 			}
 		}
 	}
+	// Pin the scope domains' current addresses into the CIDR list. The policy
+	// already lets a domain resolve to any public IP, but a tool that is handed a
+	// literal IP URL (httpx -u, curl, a planner note) is checked against CIDRs
+	// only and gets denied. Resolving here closes that gap at task start.
+	//
+	// Done before the tool hosts are appended: resolveScopeCIDRs caps at 16
+	// lookups, and the real target must not be pushed out by pypi/github.
+	for _, d := range resolveScopeCIDRs(info.ScopeDomains) {
+		addCIDR(d)
+	}
+	// Tool/asset hosts: always, so the image can bootstrap itself.
+	for _, d := range toolAssetDomains {
+		addDom(d)
+	}
+	// The web_search backend is called from inside the worker, so its host must
+	// be in the same allowlist the worker's proxy enforces. targetGateEndpoints
+	// only exempts it from the tool gate, which is a different layer.
+	if pg.GetBool(settingWebSearchOn, false) {
+		if backend, ok, _ := pg.GetSetting(settingWebSearchBackend); ok {
+			if host := searchBackendHost(backend); host != "" {
+				addDom(host)
+			}
+		}
+	}
 	return info
+}
+
+// resolveScopeCIDRs resolves scope domains to /32 (or /128) prefixes, bounded so
+// a slow resolver can't stall task start. Best-effort: failures are skipped.
+func resolveScopeCIDRs(domains []string) []string {
+	if len(domains) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var out []string
+	for i, d := range domains {
+		if i >= 16 {
+			break
+		}
+		addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", d)
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			a = a.Unmap()
+			out = append(out, netip.PrefixFrom(a, a.BitLen()).String())
+		}
+	}
+	return out
+}
+
+// searchBackendHost returns the hostname of a web_search backend's endpoint, or
+// "" for an unknown backend.
+func searchBackendHost(backend string) string {
+	raw := searchBackendEndpoints[backend]
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }

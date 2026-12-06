@@ -56,6 +56,8 @@ certipy find -u USER@DOMAIN -p PASS -dc-ip DC -vulnerable
 
 ## Phase 5: lateral movement
 
+`TARGET`/`RANGE`/`USER`/`NTHASH` are placeholders — substitute real values.
+
 - Pass-the-hash: `nxc smb TARGET -u USER -H NTHASH`.
 - Overpass-the-hash / pass-the-ticket with a captured TGT.
 - WinRM (`5985`), SMB (`445`), RDP (`3389`) as the transport.
