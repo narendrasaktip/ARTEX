@@ -3497,7 +3497,7 @@ export const settings: Settings = {
   agent_traffic_binding: false,
   llm_record: false,
   web_search_enabled: true,
-  web_search_backend: "ddgs",
+  web_search_backend: "keenable",
   brave_key_set: false,
   tavily_key_set: true,
   keenable_key_set: false,

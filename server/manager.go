@@ -397,7 +397,9 @@ const (
 	// width, so this is a knob rather than a constant.
 	settingTriageMinConfidence = "triage_min_confidence"
 	// defaultWebSearchBackend is used when web search is on but no backend was picked.
-	defaultWebSearchBackend = "ddgs"
+	// Keenable, not ddgs: DuckDuckGo answers a datacenter address with HTTP 202
+	// most of the time, and keenable is keyless too.
+	defaultWebSearchBackend = "keenable"
 	// deepSeekWebSearchBackend borrows the active LLM profile instead of its own
 	// key, so it only works on an anthropic-format profile pointed at DeepSeek.
 	deepSeekWebSearchBackend = "deepseek"
@@ -760,7 +762,7 @@ func (m *Manager) SetLLMRoundRobin(on bool) error {
 }
 
 // WebSearch returns the current web-search config: whether it is enabled, the
-// backend ("ddgs" | "brave-free" | "tavily" | "keenable" | "deepseek"), the
+// backend ("keenable" | "ddgs" | "brave-free" | "tavily" | "deepseek"), the
 // Brave, Tavily and Keenable API keys (each empty unless set), and the
 // dedicated egress proxy (empty = direct). The Keenable key is optional: empty
 // selects the keyless public endpoint.

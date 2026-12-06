@@ -344,10 +344,20 @@ ON CONFLICT (agent_id, var_name) DO UPDATE
 		if _, err := d.Exec(`INSERT INTO settings(key,value) VALUES ('web_search_enabled','true') ON CONFLICT(key) DO NOTHING`); err != nil {
 			return fmt.Errorf("seed web_search master switch: %w", err)
 		}
-		if _, err := d.Exec(`INSERT INTO settings(key,value) VALUES ('web_search_backend','ddgs') ON CONFLICT(key) DO NOTHING`); err != nil {
+		if _, err := d.Exec(`INSERT INTO settings(key,value) VALUES ('web_search_backend','keenable') ON CONFLICT(key) DO NOTHING`); err != nil {
 			return fmt.Errorf("seed web_search backend: %w", err)
 		}
 		_ = d.SetSetting("web_search_master_default_v1", "true")
+	}
+	// ddgs -> keenable, ONCE. DuckDuckGo answers a datacenter address with HTTP
+	// 202 nearly every call, so the old default made web_search look broken out
+	// of the box. Only a box still sitting on the old default is moved; a user
+	// who picked brave/tavily/deepseek keeps their choice.
+	if v, _, _ := d.GetSetting("web_search_backend_default_v2"); v != "true" {
+		if _, err := d.Exec(`UPDATE settings SET value='keenable' WHERE key='web_search_backend' AND value='ddgs'`); err != nil {
+			return fmt.Errorf("upgrade web_search backend default: %w", err)
+		}
+		_ = d.SetSetting("web_search_backend_default_v2", "true")
 	}
 	// Seed the built-in browser (Playwright) MCP once — DISABLED by default (the
 	// user enables it when needed), no proxy by default. The traffic-capture

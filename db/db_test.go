@@ -130,8 +130,8 @@ WHERE a.key = 'planner'`).Scan(&plannerVars); err != nil {
 	if err := d.QueryRow(`SELECT value FROM settings WHERE key='web_search_backend'`).Scan(&wsBackend); err != nil {
 		t.Fatalf("web_search_backend not seeded: %v", err)
 	}
-	if wsBackend != "ddgs" {
-		t.Fatalf("want keyless default backend ddgs, got %q", wsBackend)
+	if wsBackend != "keenable" {
+		t.Fatalf("want keyless default backend keenable, got %q", wsBackend)
 	}
 	var wsAgents int
 	if err := d.QueryRow(`SELECT count(*) FROM agents WHERE web_search`).Scan(&wsAgents); err != nil {

@@ -34,7 +34,7 @@ export default function SystemSettingsPage() {
   const [trafficCapture, setTrafficCapture] = React.useState(false);
   const [agentTrafficBinding, setAgentTrafficBinding] = React.useState(false);
   const [webSearch, setWebSearch] = React.useState(false);
-  const [backend, setBackend] = React.useState("ddgs");
+  const [backend, setBackend] = React.useState("keenable");
   const [braveKeySet, setBraveKeySet] = React.useState(false);
   const [braveKeyInput, setBraveKeyInput] = React.useState("");
   const [tavilyKeySet, setTavilyKeySet] = React.useState(false);
@@ -70,7 +70,7 @@ export default function SystemSettingsPage() {
     setTrafficCapture(!!s.traffic_capture);
     setAgentTrafficBinding(!!s.agent_traffic_binding);
     setWebSearch(!!s.web_search_enabled);
-    setBackend(s.web_search_backend || "ddgs");
+    setBackend(s.web_search_backend || "keenable");
     setBraveKeySet(!!s.brave_key_set);
     setTavilyKeySet(!!s.tavily_key_set);
     setKeenableKeySet(!!s.keenable_key_set);
@@ -589,7 +589,7 @@ export default function SystemSettingsPage() {
               <br />
               {rich(
                 t(
-                  "Sources: <b>DuckDuckGo (ddgs)</b> (no key needed), <b>Brave (free tier)</b> (requires a Brave API Key), <b>Tavily</b> (requires a Tavily API Key) or <b>DeepSeek</b> (reuses the current LLM config). When the master switch is off, the per-agent web search switches are unavailable.",
+                  "Sources: <b>Keenable</b> (keyless, optional key), <b>DuckDuckGo (ddgs)</b> (no key needed, but rate-limits a datacenter address), <b>Brave (free tier)</b> (requires a Brave API Key), <b>Tavily</b> (requires a Tavily API Key) or <b>DeepSeek</b> (reuses the current LLM config). When the master switch is off, the per-agent web search switches are unavailable.",
                 ),
               )}
             </CardDescription>
@@ -785,7 +785,7 @@ export default function SystemSettingsPage() {
                   <Input
                     id="ws-proxy"
                     autoComplete="off"
-                    placeholder={t("http://host:port or socks5://host:port (empty = direct)")}
+                    placeholder={t("http://host:port or socks5://host:port (empty = global proxy)")}
                     value={proxyInput}
                     disabled={!loaded || savingProxy}
                     onChange={(e) => setProxyInput(e.target.value)}
@@ -796,7 +796,7 @@ export default function SystemSettingsPage() {
                 </div>
                 <p className="text-muted-foreground text-xs">
                   {t(
-                    "A dedicated egress proxy used only to reach search endpoints (VPN/SOCKS etc.). Unrelated to the traffic-recording MITM proxy; use it to reach endpoints when the network is blocked.",
+                    "A dedicated egress proxy used only to reach search endpoints (VPN/SOCKS etc.). Leave it empty to reuse the global proxy. Unrelated to the traffic-recording MITM proxy.",
                   )}
                 </p>
               </div>
