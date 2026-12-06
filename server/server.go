@@ -4447,6 +4447,9 @@ func (s *Server) testWebSearch(w http.ResponseWriter, r *http.Request) {
 	if isMaskedSecret(proxy) {
 		proxy = storedProxy
 	}
+	// Same canonicalization the save path applies, so a scheme-less paste tests
+	// the way it will be stored instead of dialing ":0".
+	proxy = normalizeProxy(proxy)
 	// API keys are secrets the form omits when already saved, so fall back to stored.
 	braveKey := storedBraveKey
 	if strings.TrimSpace(req.BraveKey) != "" {

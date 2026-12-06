@@ -31,6 +31,28 @@ func (f *fakeSearch) Call(context.Context, json.RawMessage, *actool.ToolContext)
 	return r, nil
 }
 
+// TestRetryingSearchFallsBackToDirect proves a broken proxy is not fatal: the
+// first attempt fails on the proxy, the next one runs on the direct twin.
+func TestRetryingSearchFallsBackToDirect(t *testing.T) {
+	old := searchRetryDelays
+	searchRetryDelays = []time.Duration{time.Millisecond, time.Millisecond}
+	defer func() { searchRetryDelays = old }()
+
+	proxied := &fakeSearch{results: []actool.Result{actool.Errorf("Error searching web via ddgs: proxyconnect tcp: dial tcp :0: connect: can't assign requested address")}}
+	direct := &fakeSearch{results: []actool.Result{actool.Text("results")}}
+
+	res, err := retryingSearch{CoreTool: proxied, alt: direct}.Call(context.Background(), json.RawMessage(`{"query":"x"}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError {
+		t.Fatalf("still an error after the direct fallback: %s", res.Flatten())
+	}
+	if proxied.calls != 1 || direct.calls != 1 {
+		t.Errorf("calls proxied=%d direct=%d, want 1 and 1", proxied.calls, direct.calls)
+	}
+}
+
 func TestRetryingSearch(t *testing.T) {
 	old := searchRetryDelays
 	searchRetryDelays = []time.Duration{time.Millisecond, time.Millisecond}
@@ -53,7 +75,7 @@ func TestRetryingSearch(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f := &fakeSearch{results: c.results}
-			res, err := retryingSearch{f}.Call(context.Background(), json.RawMessage(`{"query":"x"}`), nil)
+			res, err := retryingSearch{CoreTool: f}.Call(context.Background(), json.RawMessage(`{"query":"x"}`), nil)
 			if err != nil {
 				t.Fatal(err)
 			}

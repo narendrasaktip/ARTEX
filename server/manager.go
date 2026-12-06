@@ -630,7 +630,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		m.keenableKey = v
 	}
 	if v, ok, _ := pg.GetSetting(settingWebSearchProxy); ok {
-		m.webSearchProxy = v
+		m.webSearchProxy = normalizeProxy(v)
 	}
 	// Global egress proxy (default: direct). When capture is on, feed it to the
 	// MITM as its upstream so recorded traffic exits through it; when capture is
@@ -774,11 +774,45 @@ func (m *Manager) WebSearch() (on bool, backend, braveKey, tavilyKey, keenableKe
 	return m.webSearchOn, backend, m.braveKey, m.tavilyKey, m.keenableKey, m.webSearchProxy
 }
 
+// searchProxy is the egress proxy a search request uses: the dedicated
+// web_search_proxy when set, else the first global proxy entry. Search must not
+// fall back to a direct dial while a proxy is configured — the search endpoints
+// are CDNs whose default-resolved address is routinely a blackhole from a
+// datacenter, and a direct dial then burns the whole request budget on a SYN
+// that never answers.
+func (m *Manager) searchProxy() string {
+	m.mu.RLock()
+	p := m.webSearchProxy
+	m.mu.RUnlock()
+	if p != "" {
+		return p
+	}
+	return m.GlobalProxy()
+}
+
+// normalizeProxy canonicalizes a proxy value to the form url.Parse understands:
+// a scheme-less "user:pass@host:port" (the shape proxy vendors hand out) would
+// otherwise parse with the user name as the scheme and an empty host, and every
+// request would dial ":0". A list keeps its first entry — the search client
+// takes one URL. An unparseable value is returned trimmed, unchanged.
+func normalizeProxy(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	urls, err := outbound.Parse(raw)
+	if err != nil || len(urls) == 0 {
+		return raw
+	}
+	return urls[0].String()
+}
+
 // WebSearchOpts returns the config as the agent-package struct the server pushes
 // into each agent. Disabled when off, or when a keyed backend is selected without
 // its key (so a half-configured backend never silently drops the tool at session build).
 func (m *Manager) WebSearchOpts() agent.WebSearchOpts {
-	on, backend, braveKey, tavilyKey, keenableKey, proxy := m.WebSearch()
+	on, backend, braveKey, tavilyKey, keenableKey, _ := m.WebSearch()
+	proxy := m.searchProxy()
 	if on && backend == "brave-free" && strings.TrimSpace(braveKey) == "" {
 		on = false
 	}
@@ -851,7 +885,7 @@ func (m *Manager) SetWebSearch(on bool, backend string, braveKey, tavilyKey, kee
 		m.mu.Unlock()
 	}
 	if proxy != nil {
-		p := strings.TrimSpace(*proxy)
+		p := normalizeProxy(*proxy)
 		if err := m.pg.SetSetting(settingWebSearchProxy, p); err != nil {
 			return err
 		}
