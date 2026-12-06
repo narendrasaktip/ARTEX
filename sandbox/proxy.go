@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,7 +29,12 @@ type EgressProxy struct {
 	// requests and adds a stable Accept-Language so repeated hits share one
 	// browser-shaped header set. HTTPS CONNECT is opaque, so only the tool's
 	// own TLS/HTTP stack applies there.
-	UserAgent  string
+	UserAgent string
+	// ReadyFile, when set, is written once both listeners are bound. The runner
+	// cannot probe the proxy over TCP: it sits on runner-net, the proxy on the
+	// per-task net, and the two are not routed. The audit dir is bind-mounted
+	// into both, so a file is the only readiness signal that works.
+	ReadyFile  string
 	blockMu    sync.Mutex
 	blockHit   map[string]blockState
 	httpServer *http.Server
@@ -344,6 +351,10 @@ func (p *EgressProxy) ListenAndServe(ctx context.Context, httpAddr, socksAddr st
 				errCh <- err
 			}
 		}()
+	}
+	if p.ReadyFile != "" {
+		_ = os.MkdirAll(filepath.Dir(p.ReadyFile), 0o755)
+		_ = os.WriteFile(p.ReadyFile, []byte(httpAddr+"\n"), 0o644)
 	}
 	select {
 	case <-ctx.Done():

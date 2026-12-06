@@ -44,6 +44,7 @@ func main() {
 	}
 	proxy := sandbox.NewEgressProxy(policy)
 	proxy.UserAgent = strings.TrimSpace(os.Getenv("ARTEX_EGRESS_USER_AGENT"))
+	proxy.ReadyFile = strings.TrimSpace(os.Getenv("ARTEX_EGRESS_READY_FILE"))
 	if raw := strings.TrimSpace(os.Getenv("ARTEX_EGRESS_UPSTREAMS")); raw != "" {
 		ttl := envInt("ARTEX_EGRESS_ROTATE_SECONDS", 120)
 		pool, perr := outbound.New(raw, time.Duration(ttl)*time.Second)

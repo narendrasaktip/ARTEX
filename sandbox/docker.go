@@ -328,41 +328,50 @@ func (b *DockerBackend) startContainer(ctx context.Context, id string) error {
 	return nil
 }
 
-// waitProxyReady blocks until the egress proxy container accepts TCP on its
-// HTTP port. Docker's /start returns as soon as the process is spawned, so
-// without this the worker's first request races the listener and fails with
-// "connection refused" on a brand-new task.
+// waitProxyReady blocks until the egress proxy has bound its listeners.
 //
-// A 200 with an empty address means Docker has not attached the container yet,
-// so the gate keeps polling. A failed inspect means the address can never be
-// learned, so the gate returns at once and the task proceeds exactly as it did
-// before the gate existed — better than failing the task on a missing inspect.
-func (b *DockerBackend) waitProxyReady(ctx context.Context, id, netName string) error {
+// The proxy writes a ready file into the audit dir once both listeners are up.
+// A TCP probe from here does NOT work: the runner sits on runner-net and the
+// proxy on the per-task net, and Docker does not route between them, so every
+// dial fails with "network is unreachable" and the task pauses after the
+// timeout. The audit dir is bind-mounted into both containers, so the file is
+// the only signal that crosses.
+//
+// Docker's /start returns as soon as the process is spawned, so without this
+// the worker's first request races the listener and fails with "connection
+// refused" on a brand-new task.
+//
+// A failed inspect means the address can never be learned, so the gate returns
+// at once and the task proceeds exactly as it did before the gate existed —
+// better than failing the task on a missing inspect.
+func (b *DockerBackend) waitProxyReady(ctx context.Context, id, netName, readyPath string) error {
 	deadline := time.Now().Add(proxyReadyTimeout)
 	for {
-		ip, ok := b.containerIP(ctx, id, netName)
-		if !ok {
+		if _, err := os.Stat(readyPath); err == nil {
 			return nil
 		}
-		if ip != "" {
-			c, err := net.DialTimeout("tcp", net.JoinHostPort(ip, strconv.Itoa(DefaultProxyPort)), time.Second)
-			if err == nil {
-				_ = c.Close()
-				return nil
-			}
+		if _, ok := b.containerIP(ctx, id, netName); !ok {
+			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("egress proxy %s did not accept connections on :%d within %s", id, DefaultProxyPort, proxyReadyTimeout)
+			return fmt.Errorf("egress proxy %s did not bind :%d within %s", id, DefaultProxyPort, proxyReadyTimeout)
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(100 * time.Millisecond):
+		case <-time.After(50 * time.Millisecond):
 		}
 	}
 }
 
 const proxyReadyTimeout = 10 * time.Second
+
+// proxyReadyPath is the ready file the proxy writes, in the audit dir both
+// containers share. It must be the LOCAL path: the stat runs inside the runner
+// container, which sees AuditRoot, not the host path used in the bind mount.
+func (b *DockerBackend) proxyReadyPath(taskID string) string {
+	return filepath.Join(b.localAuditDir(taskID), "proxy.ready")
+}
 
 // containerIP returns the container's address on netName and whether the
 // inspect itself succeeded. ok=false means the address is unknowable.
@@ -548,7 +557,7 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 		proxyOK := tc.proxyID != "" && b.startContainer(ctx, tc.proxyID) == nil
 		if proxyOK {
 			// A restarted proxy needs the same readiness gate as a fresh one.
-			proxyOK = b.waitProxyReady(ctx, tc.proxyID, netName) == nil
+			proxyOK = b.waitProxyReady(ctx, tc.proxyID, netName, b.proxyReadyPath(taskID)) == nil
 		}
 		if !proxyOK && tc.proxyID != "" {
 			b.removeContainer(ctx, tc.proxyID)
@@ -600,6 +609,9 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 	// Recreate proxy if missing or scope changed.
 	if tc.proxyID == "" || tc.scopeHash != sh {
 		b.removeContainer(ctx, proxyName)
+		// A stale ready file from the previous proxy would pass the gate
+		// before the new one has bound anything.
+		_ = os.Remove(b.proxyReadyPath(taskID))
 		// Upstream pool env (rotation). Empty = direct egress.
 		proxyEnv := []string{
 			"ARTEX_TASK_ID=" + taskID,
@@ -608,6 +620,7 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 			fmt.Sprintf("ARTEX_PROXY_PORT=%d", DefaultProxyPort),
 			fmt.Sprintf("ARTEX_SOCKS_PORT=%d", DefaultSocksPort),
 			"ARTEX_EGRESS_LOG_PATH=/audit/egress.jsonl",
+			"ARTEX_EGRESS_READY_FILE=/audit/proxy.ready",
 		}
 		if b.cfg.EgressUserAgent != "" {
 			proxyEnv = append(proxyEnv, "ARTEX_EGRESS_USER_AGENT="+b.cfg.EgressUserAgent)
@@ -666,7 +679,7 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 		// reports the container started before the Go process has bound :3128,
 		// so the first tool of a fresh task races the listener and dies with
 		// "connection refused" — which reads as a broken tool, not a slow start.
-		if err := b.waitProxyReady(ctx, pid, netName); err != nil {
+		if err := b.waitProxyReady(ctx, pid, netName, b.proxyReadyPath(taskID)); err != nil {
 			b.removeContainer(ctx, pid)
 			return nil, err
 		}
