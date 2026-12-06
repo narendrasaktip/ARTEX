@@ -521,7 +521,7 @@ set -eux; \
     sliver-server sliver-client chisel ligolo-agent ligolo-proxy \
     secretsdump dpapi dpapidump getST getTGT GetNPUsers GetUserSPNs ticketer ticketConverter \
     goldenPac raiseChild regsecrets reg dacledit owneredit rbcd addcomputer changepasswd \
-    lookupsid samrdump wmiexec psexec smbclient ntlmrelayx mssqlclient pypykatz lsassy donpapi \
+    lookupsid samrdump wmiexec psexec impacket-smbclient ntlmrelayx mssqlclient pypykatz lsassy donpapi \
     pwsh monkey365 nomore403 crlfuzz cloudflared byp4xx whatwaf; do \
     [ -x "/out/$b" ] || { echo "$b not staged" >&2; exit 1; }; done; \
     [ -f /out/winPEASx64.exe ] || { echo "winPEASx64.exe not staged" >&2; exit 1; }; \
