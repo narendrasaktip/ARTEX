@@ -66,7 +66,7 @@ type confinedFileTool struct {
 	run  func(*workRoot, json.RawMessage, *actool.ToolContext) (actool.Result, error)
 }
 
-func (t *confinedFileTool) Call(_ context.Context, in json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
+func (t *confinedFileTool) Call(ctx context.Context, in json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
 	dir := ""
 	if tc != nil {
 		dir = tc.WorkingDir
@@ -85,6 +85,12 @@ func (t *confinedFileTool) Call(_ context.Context, in json.RawMessage, tc *actoo
 			return
 		}
 		defer w.Close()
+		// The model addresses the workspace as /workspace inside the worker
+		// (containerWorkdir); these tools run in the server and see the panel
+		// path. Accept /workspace as an alias of the task directory.
+		if info, ok := SandboxRunInfoFromContext(ctx); ok {
+			w.sandboxTaskDir = info.TaskDir
+		}
 		res, err = t.run(w, in, tc)
 		capture = w.captured
 	})
@@ -104,6 +110,10 @@ func (t *confinedFileTool) Call(_ context.Context, in json.RawMessage, tc *actoo
 type workRoot struct {
 	*os.Root
 	dir string
+	// sandboxTaskDir is the panel path of the task directory when the run is
+	// sandboxed. The model is told the workspace is /workspace (containerWorkdir),
+	// so that prefix is mapped onto dir before the path is resolved.
+	sandboxTaskDir string
 	// captured is set by capture: the result text still has to go through
 	// actool.Capture once the call has left the file tool identity.
 	captured bool
@@ -169,6 +179,20 @@ func openWorkRoot(base, dir string) (*workRoot, error) {
 	return &workRoot{Root: r, dir: absDir}, nil
 }
 
+// fromWorkspace rewrites a /workspace/... path onto the task directory. Inside the
+// worker /workspace is the task directory (containerWorkdir); in the server the same
+// directory is the panel path, so the two names must be interchangeable.
+func (w *workRoot) fromWorkspace(p string) string {
+	if w.sandboxTaskDir == "" {
+		return p
+	}
+	rest, ok := strings.CutPrefix(filepath.Clean(p), "/workspace")
+	if !ok || (rest != "" && !strings.HasPrefix(rest, "/")) {
+		return p
+	}
+	return filepath.Join(w.sandboxTaskDir, rest)
+}
+
 // rel maps a model-supplied path to a path relative to the root. Empty means the
 // working directory itself. An absolute path must lie inside the working directory;
 // ".." leading out of it is refused here, and os.Root refuses any symlink that does.
@@ -180,6 +204,7 @@ func (w *workRoot) rel(p string) (string, error) {
 		return ".", nil
 	}
 	if filepath.IsAbs(p) {
+		p = w.fromWorkspace(p)
 		r, err := filepath.Rel(w.dir, filepath.Clean(p))
 		if err != nil {
 			return "", errOutsideWorkDir

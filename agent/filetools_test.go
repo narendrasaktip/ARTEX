@@ -307,6 +307,23 @@ func TestConfinedFileToolsRunDirRelativeSymlinkInside(t *testing.T) {
 	f.secretUnchanged(t)
 }
 
+// Inside a worker the model addresses the workspace as /workspace; the tools run in
+// the server and see the panel path. Both names must reach the same file.
+func TestConfinedFileToolsAcceptWorkspaceAlias(t *testing.T) {
+	f := newConfinedFixture(t)
+	ctx := WithSandboxRunInfo(context.Background(), SandboxRunInfo{TaskID: "3", TaskDir: filepath.Dir(f.work)})
+	raw, _ := json.Marshal(map[string]any{"file_path": "/workspace/s1/in.txt"})
+	res, err := f.tools["Read"].Call(ctx, raw, f.tc)
+	if err != nil || res.IsError || !strings.Contains(res.Flatten(), "hello") {
+		t.Fatalf("Read /workspace/s1/in.txt: err=%v res=%s", err, res.Flatten())
+	}
+	// A path outside the task dir is still refused.
+	raw, _ = json.Marshal(map[string]any{"file_path": "/workspace/../keys/jwt.key"})
+	if res, _ := f.tools["Read"].Call(ctx, raw, f.tc); !res.IsError {
+		t.Fatalf("Read /workspace/../keys/jwt.key was not refused: %s", res.Flatten())
+	}
+}
+
 // Missing or misplaced working directories fail closed.
 func TestConfinedFileToolsNeedWorkDirUnderBase(t *testing.T) {
 	f := newConfinedFixture(t)
