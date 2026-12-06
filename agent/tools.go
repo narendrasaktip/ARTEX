@@ -2630,6 +2630,11 @@ func (t *ToolSet) getWorkerOutput() actool.CoreTool {
 				return actool.Errorf(err.Error()), nil
 			}
 			if intentNode == nil || intentNode.Kind != db.KindIntent {
+				// A live intent of a direct source is hidden from GetNodeWithSources
+				// (its output is not final yet); say so instead of "not yours".
+				if live, _ := t.ts.LiveInheritedIntent(id); live != nil {
+					return actool.Errorf(fmt.Sprintf("intent_id %d is still running in task %d; its output is not final yet", id, live.SourceTaskID)), nil
+				}
 				return actool.Errorf("intent_id does not belong to this task or its directly related tasks"), nil
 			}
 			acts, _, err := t.ts.ActivityListWithSources(id, 0, 1000)
@@ -2724,6 +2729,11 @@ func (t *ToolSet) getWorkerTrace() actool.CoreTool {
 				return actool.Errorf(nodeErr.Error()), nil
 			}
 			if intentNode == nil || intentNode.Kind != db.KindIntent {
+				// A live intent of a direct source is hidden from GetNodeWithSources
+				// (its output is not final yet); say so instead of "not yours".
+				if live, _ := t.ts.LiveInheritedIntent(id); live != nil {
+					return actool.Errorf(fmt.Sprintf("intent_id %d is still running in task %d; its trace is not final yet", id, live.SourceTaskID)), nil
+				}
 				return actool.Errorf("intent_id does not belong to this task or its directly related tasks"), nil
 			}
 			// ③ detail drill-down by step ids, thinking excluded by the store.

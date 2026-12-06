@@ -486,8 +486,29 @@ func (b *DockerBackend) resolveHostAuditRoot(ctx context.Context) string {
 	return b.cfg.HostAuditRoot
 }
 
+// workspaceSub is the directory a sandbox task id lives under, below the
+// workspace root. Task ids are numeric; a conversation chat has no task and owns
+// "conv-<id>", whose run directory is a session directory instead.
+func workspaceSub(taskID string) string {
+	if strings.HasPrefix(taskID, "conv-") {
+		return "sessions"
+	}
+	return "tasks"
+}
+
+// panelWorkspacePath is where the worker sees the task's workspace: the panel
+// path the prompts and skills address files by.
+func panelWorkspacePath(taskID string) string {
+	return "/app/data/" + workspaceSub(taskID) + "/" + taskID
+}
+
+// panelSpillPath is where the worker sees the task's command-output spill.
+func panelSpillPath(taskID string) string {
+	return "/app/data/spill/" + workspaceSub(taskID) + "/" + taskID
+}
+
 func (b *DockerBackend) hostTaskDir(ctx context.Context, taskID string) string {
-	return filepath.Join(b.resolveHostWorkspaceRoot(ctx), taskID)
+	return filepath.Join(b.resolveHostWorkspaceRoot(ctx), workspaceSub(taskID), taskID)
 }
 
 // hostTrafficCADir is the recording proxy's CA directory on the host. The
@@ -502,15 +523,15 @@ func (b *DockerBackend) hostTrafficCADir(ctx context.Context) string {
 // to read it back with Bash, so the worker needs it mounted at the same panel
 // path. Without the mount every spill read is "No such file or directory".
 func (b *DockerBackend) hostSpillDir(ctx context.Context, taskID string) string {
-	return filepath.Join(filepath.Dir(b.resolveHostWorkspaceRoot(ctx)), "spill", "tasks", taskID)
+	return filepath.Join(filepath.Dir(b.resolveHostWorkspaceRoot(ctx)), "spill", workspaceSub(taskID), taskID)
 }
 
 func (b *DockerBackend) localTaskDir(taskID string) string {
-	return filepath.Join(b.cfg.WorkspaceRoot, taskID)
+	return filepath.Join(b.cfg.WorkspaceRoot, workspaceSub(taskID), taskID)
 }
 
 func (b *DockerBackend) localSpillDir(taskID string) string {
-	return filepath.Join(filepath.Dir(b.cfg.WorkspaceRoot), "spill", "tasks", taskID)
+	return filepath.Join(filepath.Dir(b.cfg.WorkspaceRoot), "spill", workspaceSub(taskID), taskID)
 }
 
 func (b *DockerBackend) hostAuditDir(ctx context.Context, taskID string) string {
@@ -737,14 +758,14 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 					b.hostTaskDir(ctx, taskID) + ":/workspace:rw",
 					// The prompts and skills address files by the panel path
 					// (/app/data/tasks/<id>); same directory, second mount point.
-					b.hostTaskDir(ctx, taskID) + ":/app/data/tasks/" + taskID + ":rw",
+					b.hostTaskDir(ctx, taskID) + ":" + panelWorkspacePath(taskID) + ":rw",
 					// curl/requests read the CA through CURL_CA_BUNDLE at the panel
 					// path; without the mount every HTTPS call dies with curl 77.
 					b.hostTrafficCADir(ctx) + ":/app/data/traffic/_ca:ro",
 					// Oversized tool output is spilled here and the worker prompt
 					// says to read it back with Bash; unmounted, every spill read
 					// is "No such file or directory".
-					b.hostSpillDir(ctx, taskID) + ":/app/data/spill/tasks/" + taskID + ":ro",
+					b.hostSpillDir(ctx, taskID) + ":" + panelSpillPath(taskID) + ":ro",
 				},
 				"NetworkMode": netName,
 			},

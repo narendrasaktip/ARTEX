@@ -160,6 +160,27 @@ func (s *ExplorationStore) ListByKindPageWithSources(kind string, before int64, 
 	return merged, hasMore, total, nil
 }
 
+// LiveInheritedIntent returns a non-terminal intent of a direct source. Those are
+// deliberately hidden from GetNodeWithSources (their output is not final yet), so
+// a caller that gets nil there uses this to tell "still running in task N" apart
+// from "not yours at all".
+func (s *ExplorationStore) LiveInheritedIntent(id int64) (*Node, error) {
+	sources, err := s.DirectSourceStores()
+	if err != nil {
+		return nil, err
+	}
+	for _, source := range sources {
+		node, err := source.Store.GetNode(id)
+		if err != nil {
+			return nil, err
+		}
+		if node != nil && node.Kind == KindIntent && !inheritedIntentTerminal(node.State) {
+			return markInheritedNode(node, source.Task.TaskID), nil
+		}
+	}
+	return nil, nil
+}
+
 // GetNodeWithSources reads a node only when it belongs to this exploration or
 // one of its direct sources. Inherited nodes are tagged so tool callers can keep
 // them read-only and show their provenance.

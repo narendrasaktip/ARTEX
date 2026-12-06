@@ -4730,6 +4730,9 @@ func (s *Server) startTaskChat(t *Task, turn taskChatTurn) (mode, reply string, 
 				emit(a)
 			})
 			gctx = intercept.WithTargetScope(gctx, t.targetScope(intercept.DefaultTargetWaitBound))
+			// The main agent's Bash runs in the task's sandbox like a worker's;
+			// without this it fails closed with "missing task sandbox context".
+			gctx = s.engine.withTaskSandbox(gctx, t.ID)
 			s.engine.BeginLLMCall(t.ID)
 			out, err := ma.Chat(gctx, maTaskID, mainSeg, s.m.Assets(), t.Store, t.Goal, agentMsg, t.TargetGuard.Hooks(), emit, t.Notify, resume, t.NotifyGoal, t.NotifyHint)
 			s.engine.EndLLMCall(t.ID)

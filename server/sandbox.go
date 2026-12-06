@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net"
@@ -82,10 +83,20 @@ var toolAssetDomains = []string{
 
 // taskSandboxRunInfo builds the per-task sandbox metadata (including scope
 // domains and CIDRs for the per-task egress proxy) from PostgreSQL.
+//
+// taskID is a task id, or "conv-<id>" for a conversation chat: a conversation
+// has no task row, so its scope comes from its own target pins instead of
+// task_scope. Both kinds get the tool/asset hosts, or the image cannot even
+// bootstrap itself.
 func taskSandboxRunInfo(pg *db.DB, dataDir, taskID string) agent.SandboxRunInfo {
+	conv := strings.HasPrefix(taskID, "conv-")
+	sub := "tasks"
+	if conv {
+		sub = "sessions"
+	}
 	info := agent.SandboxRunInfo{
 		TaskID:  taskID,
-		TaskDir: filepath.Join(dataDir, "tasks", taskID),
+		TaskDir: filepath.Join(dataDir, sub, taskID),
 	}
 	if pg == nil {
 		return info
@@ -94,10 +105,6 @@ func taskSandboxRunInfo(pg *db.DB, dataDir, taskID string) agent.SandboxRunInfo 
 	// entered in the panel reaches the workers (not just the panel's own traffic).
 	if v, ok, _ := pg.GetSetting(settingGlobalProxy); ok {
 		info.EgressUpstreams = strings.TrimSpace(v)
-	}
-	tid, err := strconv.ParseInt(taskID, 10, 64)
-	if err != nil || tid <= 0 {
-		return info
 	}
 	seenDom := map[string]bool{}
 	seenCIDR := map[string]bool{}
@@ -116,6 +123,46 @@ func taskSandboxRunInfo(pg *db.DB, dataDir, taskID string) agent.SandboxRunInfo 
 			seenCIDR[c] = true
 			info.ScopeCIDRs = append(info.ScopeCIDRs, c)
 		}
+	}
+	// Tool/asset hosts: always, so the image can bootstrap itself.
+	for _, d := range toolAssetDomains {
+		addDom(d)
+	}
+	// The web_search backend is called from inside the worker, so its host must
+	// be in the same allowlist the worker's proxy enforces. targetGateEndpoints
+	// only exempts it from the tool gate, which is a different layer.
+	if pg.GetBool(settingWebSearchOn, false) {
+		if backend, ok, _ := pg.GetSetting(settingWebSearchBackend); ok {
+			if host := searchBackendHost(backend); host != "" {
+				addDom(host)
+			}
+		}
+	}
+	if conv {
+		// A conversation's approved targets are its pins; the host is allowed by
+		// name and the addresses shown at approval time by CIDR.
+		if rows, err := pg.Query(`SELECT host, array_to_json(pinned_ips)::text FROM target_pins
+WHERE conversation_id=$1 AND status='active'`, strings.TrimPrefix(taskID, "conv-")); err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var host, ips string
+				if rows.Scan(&host, &ips) != nil {
+					continue
+				}
+				addDom(host)
+				var list []string
+				if json.Unmarshal([]byte(ips), &list) == nil {
+					for _, ip := range list {
+						addCIDR(ip)
+					}
+				}
+			}
+		}
+		return info
+	}
+	tid, err := strconv.ParseInt(taskID, 10, 64)
+	if err != nil || tid <= 0 {
+		return info
 	}
 	var companyIDs []int64
 	seenComp := map[int64]bool{}
@@ -187,20 +234,6 @@ func taskSandboxRunInfo(pg *db.DB, dataDir, taskID string) agent.SandboxRunInfo 
 	// lookups, and the real target must not be pushed out by pypi/github.
 	for _, d := range resolveScopeCIDRs(info.ScopeDomains) {
 		addCIDR(d)
-	}
-	// Tool/asset hosts: always, so the image can bootstrap itself.
-	for _, d := range toolAssetDomains {
-		addDom(d)
-	}
-	// The web_search backend is called from inside the worker, so its host must
-	// be in the same allowlist the worker's proxy enforces. targetGateEndpoints
-	// only exempts it from the tool gate, which is a different layer.
-	if pg.GetBool(settingWebSearchOn, false) {
-		if backend, ok, _ := pg.GetSetting(settingWebSearchBackend); ok {
-			if host := searchBackendHost(backend); host != "" {
-				addDom(host)
-			}
-		}
 	}
 	return info
 }
