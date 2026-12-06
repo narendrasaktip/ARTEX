@@ -707,7 +707,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		Provider:        w.prov,
 		SystemPrompt:    system,
 		DynamicBoundary: boundary,
-		Tools:           withWebFetch(ctx, tools, w.proxyAddr, w.proxyCACert),
+		Tools:           withWebSearch(withWebFetch(ctx, tools, w.proxyAddr, w.proxyCACert), w.webSearch),
 		DeferredTools:   def.Deferred,
 		UnlockSet:       def.Unlock,
 		PermissionMode:  permission.ModeBypass,
@@ -715,18 +715,9 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		// HTTP is recorded just like curl; loading the proxy CA lets MITM-re-signed
 		// HTTPS certs [verify normally] (rather than disabling verification). Direct
 		// when proxy is empty. Every redirect hop goes through the target gate.
-		// Web search (optional). ddgs needs no key; brave-free needs BraveKey; tavily needs TavilyKey.
-		// WebSearchProxy is a dedicated egress proxy (http/https/socks5), unrelated to the traffic-recording MITM proxy; empty = direct.
-		EnableWebSearch:       w.webSearch.Enabled,
-		WebSearchBackend:      w.webSearch.Backend,
-		BraveSearchAPIKey:     w.webSearch.BraveKey,
-		TavilySearchAPIKey:    w.webSearch.TavilyKey,
-		KeenableSearchAPIKey:  w.webSearch.KeenableKey,
-		KeenableSearchTitle:   KeenableSearchTitle,
-		DeepSeekSearchBaseURL: w.webSearch.DeepSeekBaseURL,
-		DeepSeekSearchAPIKey:  w.webSearch.DeepSeekAPIKey,
-		DeepSeekSearchModel:   w.webSearch.DeepSeekModel,
-		WebSearchProxy:        w.webSearch.Proxy,
+		// Web search is built in withWebSearch (added to Tools above) so its calls
+		// can be retried; agentcore must not add a second, unwrapped one.
+		EnableWebSearch: false,
 		// Bash subcommands' HTTP goes through the recording proxy + trusts its CA by
 		// default (tools need no -x/-k).
 		BashEnv:    proxyEnv(w.proxyAddr, w.proxyCACert),

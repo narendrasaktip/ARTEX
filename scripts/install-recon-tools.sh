@@ -453,8 +453,17 @@ set -eux; \
     # the venv bin. Wrap every one out to /out by bare name. Generic loop, not a
     # hardcoded list: impacket adds scripts between releases and a fixed list
     # silently rots. Only impacket puts .py in this venv, so the glob is exact.
+    # ping.py and smbclient.py collide with real binaries: /out is copied to
+    # /usr/local/bin, which precedes /usr/bin in PATH, so a bare wrapper shadows
+    # iputils-ping and samba's smbclient. impacket's ping takes <src> <dst> (so
+    # `ping -c 4 host` parses -c as the source IP and dies in inet_aton) and its
+    # smbclient has no -L/-U. Keep both reachable under the impacket- prefix only.
     for f in /opt/pytools/bin/*.py; do \
       s="$(basename "$f" .py)"; \
+      if [ "$s" = ping ] || [ "$s" = smbclient ]; then \
+        printf '#!/bin/sh\nexec /opt/pytools/bin/python /opt/pytools/bin/%s.py "$@"\n' "$s" > "/out/impacket-$s"; \
+        continue; \
+      fi; \
       printf '#!/bin/sh\nexec /opt/pytools/bin/python /opt/pytools/bin/%s.py "$@"\n' "$s" > "/out/$s"; \
       ln -sf "$s" "/out/impacket-$s"; \
     done; \
@@ -463,8 +472,8 @@ set -eux; \
       [ -x "/opt/pytools/bin/$s" ] || { echo "$s console script missing" >&2; exit 1; }; \
       printf '#!/bin/sh\nexec /opt/pytools/bin/%s "$@"\n' "$s" > "/out/$s"; \
     done; \
-    for f in /opt/pytools/bin/*.py; do chmod 0755 "/out/$(basename "$f" .py)"; done; \
-    chmod 0755 /out/pypykatz /out/lsassy; \
+    for f in /opt/pytools/bin/*.py; do s="$(basename "$f" .py)"; [ -e "/out/$s" ] && chmod 0755 "/out/$s"; done; \
+    chmod 0755 /out/impacket-ping /out/impacket-smbclient /out/pypykatz /out/lsassy; \
     # donpapi gets its own venv: it caps impacket<0.12.0, which would drag the
     # shared venv back to 0.11.0 and drop the newer impacket scripts.
     python3 -m venv /opt/donpapi; \

@@ -316,7 +316,11 @@ func (p *EgressPolicy) DialPinned(ctx context.Context, host string, port int, pr
 	}
 	dialFn := p.Dialer
 	if dialFn == nil {
-		d := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
+		// 5s per address, not 15s: DialPinned walks the whole list, and a
+		// blackholed CDN address (SYN dropped, no RST) burns the full timeout.
+		// At 15s two dead addresses alone exhaust a caller's 30s budget
+		// (web_search) before the live one is ever tried.
+		d := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
 		dialFn = d.DialContext
 	}
 	var lastErr error
