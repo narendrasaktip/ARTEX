@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -206,9 +207,25 @@ func SandboxEgressPolicy(ctx context.Context) *sandbox.EgressPolicy {
 // sandboxScopeDialContext wraps baseDial so every TCP connection made by panel
 // WebFetch in ARTEX_SANDBOX=required mode validates and pins the target IP via
 // the task's sandbox.EgressPolicy (blocking non-scope IPs, IMDS, loopback,
-// RFC1918, and IPv6 across all hops and redirects).
-func sandboxScopeDialContext(policy *sandbox.EgressPolicy, baseDial func(ctx context.Context, network, addr string) (net.Conn, error)) func(ctx context.Context, network, addr string) (net.Conn, error) {
-	return SandboxScopeDialContext("WebFetch", policy, baseDial)
+// RFC1918, and IPv6 across all hops and redirects). skip lists the addresses of
+// the proxy in the path, which are not targets.
+func sandboxScopeDialContext(policy *sandbox.EgressPolicy, baseDial func(ctx context.Context, network, addr string) (net.Conn, error), skip ...string) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return SandboxScopeDialContext("WebFetch", policy, baseDial, skip...)
+}
+
+// proxySkipAddr normalizes a proxy setting (URL or host:port) to the host:port
+// the dialer sees, or "" when there is no proxy.
+func proxySkipAddr(proxy string) string {
+	if proxy == "" {
+		return ""
+	}
+	if !strings.Contains(proxy, "://") {
+		return proxy
+	}
+	if u, err := url.Parse(proxy); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return ""
 }
 
 // isLoopbackHost reports a literal loopback dial address (the recording proxy).
@@ -222,16 +239,26 @@ func isLoopbackHost(host string) bool {
 
 // SandboxScopeDialContext is the WebFetch sandbox dialer for another panel tool
 // that connects out from the panel process; label names the tool in a refusal.
-func SandboxScopeDialContext(label string, policy *sandbox.EgressPolicy, baseDial func(ctx context.Context, network, addr string) (net.Conn, error)) func(ctx context.Context, network, addr string) (net.Conn, error) {
+// skip lists the addresses of the proxy in the path (host or host:port): the
+// proxy is not a target, it enforces the same policy on the far side, and the
+// URL was already checked before the dial.
+func SandboxScopeDialContext(label string, policy *sandbox.EgressPolicy, baseDial func(ctx context.Context, network, addr string) (net.Conn, error), skip ...string) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	skipSet := make(map[string]bool, len(skip))
+	for _, s := range skip {
+		if s != "" {
+			skipSet[s] = true
+		}
+	}
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, portStr, err := net.SplitHostPort(addr)
 		if err != nil {
 			return nil, fmt.Errorf("sandbox %s blocked invalid target %q: %w", label, addr, err)
 		}
-		// ARTEX's own recording proxy is dialled at a loopback address, never a
-		// target. The URL was already checked against the scope before the dial,
-		// so passing the proxy through must not demand a loopback CIDR entry.
-		if isLoopbackHost(host) {
+		// ARTEX's own proxy is never a target: the recording proxy is dialled at
+		// a loopback address, the global egress proxy at a public one. The URL was
+		// already checked against the scope before the dial, so passing the proxy
+		// through must not demand a scope CIDR entry for it.
+		if isLoopbackHost(host) || skipSet[addr] || skipSet[host] {
 			if baseDial != nil {
 				return baseDial(ctx, network, addr)
 			}

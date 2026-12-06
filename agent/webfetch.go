@@ -32,7 +32,7 @@ func withWebFetch(ctx context.Context, tools []actool.CoreTool, proxy, caCert st
 	if SandboxRequired() {
 		pol := SandboxEgressPolicy(ctx)
 		sbPolicy = pol
-		dialer = sandboxScopeDialContext(pol, dialer)
+		dialer = sandboxScopeDialContext(pol, dialer, proxySkipAddr(proxy))
 		disableDirect = true
 	}
 	webFetch := actool.NewWebFetch(actool.WebFetchConfig{Proxy: proxy, CACert: caCert, CheckRedirect: intercept.RedirectCheck("WebFetch"),

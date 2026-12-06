@@ -805,7 +805,14 @@ func sandboxHTTPTransport(tr *http.Transport, policy *sandbox.EgressPolicy) *htt
 		tr.Proxy = nil
 		tr.DisableKeepAlives = true
 	}
-	tr.DialContext = agent.SandboxScopeDialContext("http tool", policy, tr.DialContext)
+	// The proxy is dialled, not the target: exempt it from the scope check.
+	var skip string
+	if tr.Proxy != nil {
+		if pu, err := tr.Proxy(&http.Request{URL: &url.URL{Scheme: "https", Host: "target"}}); err == nil && pu != nil {
+			skip = pu.Host
+		}
+	}
+	tr.DialContext = agent.SandboxScopeDialContext("http tool", policy, tr.DialContext, skip)
 	return tr
 }
 

@@ -129,3 +129,23 @@ func TestSandboxScopeDialPassesLoopbackProxy(t *testing.T) {
 		}
 	}
 }
+
+// The global egress proxy is a public IP, not a target: a listed proxy address
+// passes through, an unlisted public IP is still refused by the empty policy.
+func TestSandboxScopeDialPassesListedProxy(t *testing.T) {
+	pol, err := sandbox.NewEgressPolicy("t", nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen string
+	d := SandboxScopeDialContext("WebFetch", pol, func(ctx context.Context, network, a string) (net.Conn, error) {
+		seen = a
+		return nil, nil
+	}, proxySkipAddr("http://216.26.250.186:3128"))
+	if _, err := d(context.Background(), "tcp", "216.26.250.186:3128"); err != nil || seen != "216.26.250.186:3128" {
+		t.Fatalf("listed proxy refused: err=%v seen=%q", err, seen)
+	}
+	if _, err := d(context.Background(), "tcp", "203.0.113.9:443"); err == nil {
+		t.Fatal("unlisted public IP passed")
+	}
+}
