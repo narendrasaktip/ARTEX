@@ -582,3 +582,60 @@ func TestDockerBackendRebuildsStaleLayout(t *testing.T) {
 		t.Fatalf("stale-layout worker not rebuilt: id=%q layout=%d", tc.workerID, tc.layout)
 	}
 }
+
+// A container adopted by Recover has no scopeHash, so the scope branch is
+// skipped entirely; the layout check must still fire or the stale worker is
+// kept and every exec dies with "chdir to cwd (/workspace/<intent>)".
+func TestDockerBackendRebuildsRecoveredStaleLayout(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "docker.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workerCreates atomic.Int32
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		switch {
+		case r.Method == http.MethodGet && strings.HasPrefix(p, "/networks/artex-task-"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Internal": true,
+				"Labels":   map[string]string{LabelManagedBy: ManagedByRunner, LabelTask: "trec"},
+			})
+		case r.Method == http.MethodGet && strings.HasPrefix(p, "/networks/"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"Internal": false, "Labels": map[string]string{}})
+		case r.Method == http.MethodPost && strings.HasSuffix(p, "/start"):
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodDelete && strings.HasPrefix(p, "/containers/"):
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && p == "/containers/create":
+			if strings.HasPrefix(r.URL.Query().Get("name"), "artex-worker-") {
+				n := workerCreates.Add(1)
+				_ = json.NewEncoder(w).Encode(map[string]string{"Id": fmt.Sprintf("fresh-worker-%d", n)})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"Id": "proxy-1"})
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close(); _ = ln.Close() })
+
+	ws := t.TempDir()
+	au := t.TempDir()
+	b := NewDockerBackend(DockerConfig{SocketPath: sock, WorkspaceRoot: ws, HostWorkspaceRoot: ws, AuditRoot: au, HostAuditRoot: au})
+	// Exactly what Recover leaves behind: workerID set, scopeHash empty.
+	b.tasks["trec"] = &taskContainers{
+		taskID:   "trec",
+		workerID: "old-worker",
+		netName:  "artex-task-trec",
+	}
+
+	tc, err := b.ensureTask(context.Background(), "trec", nil, nil, "")
+	if err != nil {
+		t.Fatalf("ensureTask failed: %v", err)
+	}
+	if tc.workerID != "fresh-worker-1" || tc.layout != workerLayout {
+		t.Fatalf("recovered stale-layout worker not rebuilt: id=%q layout=%d", tc.workerID, tc.layout)
+	}
+}

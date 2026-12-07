@@ -600,6 +600,16 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 	workerName := "artex-worker-" + taskID
 	sh := scopeFingerprint(scopeDomains, scopeCIDRs, upstreams)
 
+	// A worker built by an older runner carries the old binds; reuse it only
+	// when the layout matches, otherwise rebuild (its /workspace would point at
+	// a directory that no longer exists). Checked before the scope branch
+	// because Recover adopts containers with an empty scopeHash, which would
+	// otherwise skip the reuse block and leave the stale worker in place.
+	if tc.workerID != "" && tc.layout != workerLayout {
+		b.removeContainer(ctx, tc.workerID)
+		tc.workerID = ""
+	}
+
 	if tc.scopeHash == sh {
 		proxyOK := tc.proxyID != "" && b.startContainer(ctx, tc.proxyID) == nil
 		if proxyOK {
@@ -610,10 +620,7 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 			b.removeContainer(ctx, tc.proxyID)
 			tc.proxyID = ""
 		}
-		// A worker built by an older runner carries the old binds; reuse it only
-		// when the layout matches, otherwise rebuild (its /workspace would point
-		// at a directory that no longer exists).
-		workerOK := tc.layout == workerLayout && tc.workerID != "" && b.startContainer(ctx, tc.workerID) == nil
+		workerOK := tc.workerID != "" && b.startContainer(ctx, tc.workerID) == nil
 		if !workerOK && tc.workerID != "" {
 			b.removeContainer(ctx, tc.workerID)
 			tc.workerID = ""
