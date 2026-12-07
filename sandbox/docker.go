@@ -37,12 +37,18 @@ type DockerConfig struct {
 	EgressUserAgent   string // browser-shaped UA for plain HTTP; empty = tool default
 }
 
+// workerLayout is bumped whenever the worker's mount layout changes, so a
+// runner upgrade rebuilds workers instead of reusing containers that still
+// carry the old binds. scopeHash covers scope only, not paths.
+const workerLayout = 2
+
 type taskContainers struct {
 	taskID    string
 	workerID  string
 	proxyID   string
 	netName   string
 	scopeHash string
+	layout    int
 	// cleanupMu serializes creation, recovery on exec, and cleanup for this task.
 	// Commands may execute concurrently, but lifecycle changes share this lock.
 	cleanupMu sync.Mutex
@@ -198,6 +204,7 @@ func (b *DockerBackend) Recover(ctx context.Context) (int, error) {
 		switch c.Labels[LabelComponent] {
 		case ComponentWorker:
 			tc.workerID = c.ID
+			tc.layout, _ = strconv.Atoi(c.Labels[LabelLayout])
 		case ComponentProxy:
 			tc.proxyID = c.ID
 		}
@@ -603,7 +610,10 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 			b.removeContainer(ctx, tc.proxyID)
 			tc.proxyID = ""
 		}
-		workerOK := tc.workerID != "" && b.startContainer(ctx, tc.workerID) == nil
+		// A worker built by an older runner carries the old binds; reuse it only
+		// when the layout matches, otherwise rebuild (its /workspace would point
+		// at a directory that no longer exists).
+		workerOK := tc.layout == workerLayout && tc.workerID != "" && b.startContainer(ctx, tc.workerID) == nil
 		if !workerOK && tc.workerID != "" {
 			b.removeContainer(ctx, tc.workerID)
 			tc.workerID = ""
@@ -755,6 +765,7 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 				LabelTask:      taskID,
 				LabelComponent: ComponentWorker,
 				LabelManagedBy: ManagedByRunner,
+				LabelLayout:    strconv.Itoa(workerLayout),
 			},
 			"HostConfig": map[string]any{
 				"ReadonlyRootfs": true,
@@ -806,6 +817,7 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 			return nil, err
 		}
 		tc.workerID = wid
+		tc.layout = workerLayout
 	}
 
 	return tc, nil

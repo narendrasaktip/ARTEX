@@ -45,6 +45,9 @@ const (
 	LabelTask      = "artex.task"
 	LabelComponent = "artex.component"
 	LabelManagedBy = "artex.managed_by"
+	// LabelLayout records the worker mount layout so a runner upgrade can tell
+	// an old worker from a current one and rebuild instead of reusing it.
+	LabelLayout = "artex.layout"
 
 	ComponentWorker = "worker"
 	ComponentProxy  = "egress-proxy"

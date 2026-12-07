@@ -522,3 +522,63 @@ func TestDockerBackendRecreatesDeadWorker(t *testing.T) {
 		t.Fatalf("worker create body missing spill bind: %s", body)
 	}
 }
+
+// TestDockerBackendRebuildsStaleLayout verifies a live worker built by an older
+// runner (old mount layout) is replaced instead of reused: its /workspace would
+// point at a directory the new layout no longer uses.
+func TestDockerBackendRebuildsStaleLayout(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "docker.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workerCreates atomic.Int32
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		switch {
+		case r.Method == http.MethodGet && strings.HasPrefix(p, "/networks/artex-task-"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Internal": true,
+				"Labels":   map[string]string{LabelManagedBy: ManagedByRunner, LabelTask: "tstale"},
+			})
+		case r.Method == http.MethodGet && strings.HasPrefix(p, "/networks/"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"Internal": false, "Labels": map[string]string{}})
+		case r.Method == http.MethodPost && strings.HasSuffix(p, "/start"):
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodDelete && strings.HasPrefix(p, "/containers/"):
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && p == "/containers/create":
+			if strings.HasPrefix(r.URL.Query().Get("name"), "artex-worker-") {
+				n := workerCreates.Add(1)
+				_ = json.NewEncoder(w).Encode(map[string]string{"Id": fmt.Sprintf("fresh-worker-%d", n)})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"Id": "proxy-1"})
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close(); _ = ln.Close() })
+
+	ws := t.TempDir()
+	au := t.TempDir()
+	b := NewDockerBackend(DockerConfig{SocketPath: sock, WorkspaceRoot: ws, HostWorkspaceRoot: ws, AuditRoot: au, HostAuditRoot: au})
+	// Live worker, matching scope, but built by the previous layout.
+	b.tasks["tstale"] = &taskContainers{
+		taskID:    "tstale",
+		workerID:  "old-worker",
+		proxyID:   "live-proxy",
+		netName:   "artex-task-tstale",
+		scopeHash: scopeFingerprint(nil, nil, ""),
+		layout:    workerLayout - 1,
+	}
+
+	tc, err := b.ensureTask(context.Background(), "tstale", nil, nil, "")
+	if err != nil {
+		t.Fatalf("ensureTask failed: %v", err)
+	}
+	if tc.workerID != "fresh-worker-1" || tc.layout != workerLayout {
+		t.Fatalf("stale-layout worker not rebuilt: id=%q layout=%d", tc.workerID, tc.layout)
+	}
+}
