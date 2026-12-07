@@ -138,6 +138,7 @@ func resetLLMFailStreak(taskID string, profileID int64) {
 type taskLLMSelection struct {
 	task      *Task
 	profileID int64
+	strictPin bool
 	// healthProfileID is the llm_profiles row whose breaker state the calls on
 	// this selection update. It equals profileID on the task-chain path; a bound
 	// agent or the global provider carries its own id here while profileID stays
@@ -152,9 +153,8 @@ type taskLLMSelection struct {
 	retry agent.RetryConfig
 }
 
-// llmProfilePin carries a per-run chain-head override through the call stack
-// (#85 per-intent rotation). The engine sets it when launching a worker run;
-// resolution stays within the task's chain and never bypasses failover state.
+// llmProfilePin carries a worker-slot selection (strict when LLMPin is enabled)
+// or the legacy rotation preference through the run context.
 type llmProfilePinKey struct{}
 
 func withLLMProfilePin(ctx context.Context, profileID int64) context.Context {
@@ -178,6 +178,7 @@ type taskLLMStreamHooks struct {
 	// is not already the failover Pool (the chain, a bound agent, the global
 	// profile). Optional: test literals leave it nil and the call sites skip it.
 	recordHealth func(ctx context.Context, profileID int64, stream, committed bool, err error)
+	waitStatus   func(taskLLMSelection, bool, error) // true: waiting; false: recovered
 }
 
 // healthIDFor returns the profile whose breaker state a call on this provider
@@ -193,18 +194,10 @@ func healthIDFor(prov llm.Provider, profileID int64) int64 {
 	return profileID
 }
 
-// currentFor resolves the provider this role runs on, by precedence:
-// Agent binding → task LLM profile chain → global/environment configuration,
-// honoring a per-run profile pin set by the engine for per-intent rotation (#85).
-// Binding wins over the task chain: a role explicitly assigned a model keeps running
-// on that model; only when the binding is missing or fails to build does it fall back
-// to the task chain, and to the global configuration when the chain is empty.
-// A pin is only a dispatch preference: the chain must still be in a ready state
-// (an exhausted chain with no active head stays exhausted) and the pinned id must
-// belong to the task's chain. The returned profile id is non-zero only on the
-// task-chain path — streamTaskLLM uses it to decide whether a quota error should
-// advance the task's failover state (binding/global paths leave the chain state
-// untouched, preserving existing semantics).
+// currentFor preserves binding → ready task chain → global precedence except
+// for worker-slot contexts with LLMPin enabled: those validate the binding and
+// resolve only their selected profile, independently of shared exhaustion.
+// Legacy rotation remains a ready-chain dispatch preference, not strict pin.
 func (r *taskLLMRuntime) currentFor(ctx context.Context) (taskLLMSelection, error) {
 	taskNum, err := parseTaskID(r.taskID)
 	if err != nil {
@@ -220,6 +213,21 @@ func (r *taskLLMRuntime) currentFor(ctx context.Context) (taskLLMSelection, erro
 	r.s.syncTaskLLMState(pt)
 	t, _ := r.s.m.Task(r.taskID)
 	sel := taskLLMSelection{task: t, revision: pt.LLMChainRevision}
+	if pin, ok := llmProfilePinFrom(ctx); ok && pt.LLMPin && r.agentKey == "worker" {
+		bound, getErr := r.s.m.pg.GetAgentByKey(r.agentKey)
+		if getErr != nil {
+			return sel, &taskLLMError{taskID: r.taskID, cause: getErr}
+		}
+		var binding *int64
+		if bound != nil {
+			binding = bound.LLMProfileID
+		}
+		sel, err = strictPinSelection(sel, pt, pin, binding)
+		if err != nil {
+			return sel, &taskLLMError{taskID: r.taskID, cause: err}
+		}
+		return r.s.strictPinnedProvider(sel)
+	}
 	if prov, cfg, id, ok := r.s.agentBindingProvider(r.agentKey); ok {
 		sel.provider, sel.retry = prov, cfg.Retry
 		sel.healthProfileID = healthIDFor(prov, id)
@@ -301,6 +309,65 @@ func (r *taskLLMRuntime) maxTokens() int {
 	return cfg.MaxTokens
 }
 
+// strictPinSelection deliberately ignores Active/Ready IDs: another role may
+// have exhausted the shared chain, but a pinned slot must probe its own profile.
+func strictPinSelection(sel taskLLMSelection, pt *db.Task, pin int64, binding *int64) (taskLLMSelection, error) {
+	sel.profileID, sel.strictPin = pin, true
+	if binding != nil && *binding != pin {
+		return sel, fmt.Errorf("worker LLM binding #%d conflicts with pinned profile #%d", *binding, pin)
+	}
+	if pin > 0 {
+		for _, id := range pt.LLMProfileIDs {
+			if id == pin {
+				return sel, nil
+			}
+		}
+	}
+	return sel, fmt.Errorf("pinned LLM profile #%d is not selected for this task", pin)
+}
+
+func (s *Server) strictPinnedProvider(sel taskLLMSelection) (taskLLMSelection, error) {
+	prov, cfg, ok := s.providerForProfile(sel.profileID)
+	sel.retry = cfg.Retry
+	if !ok {
+		return sel, fmt.Errorf("pinned LLM profile #%d is missing or invalid", sel.profileID)
+	}
+	if s.llmHealth != nil && s.llmHealth.IsOpen(sel.profileID) {
+		return sel, fmt.Errorf("pinned LLM profile #%d breaker cooling down", sel.profileID)
+	}
+	// Never poolForBinding: its optional fallback would violate strict pin.
+	sel.provider = s.capProvider(sel.profileID, prov, cfg)
+	sel.healthProfileID = healthIDFor(sel.provider, sel.profileID)
+	return sel, nil
+}
+
+// pinWait is local to one logical call, never a lock or shared chain mutation.
+// Report recovery only after a successful response, not merely a usable resolver.
+type pinWait struct{ waiting bool }
+
+func (w *pinWait) pause(ctx context.Context, sel taskLLMSelection, cause error, hooks taskLLMStreamHooks) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if !w.waiting {
+		w.waiting = true
+		if hooks.waitStatus != nil {
+			hooks.waitStatus(sel, true, cause)
+		}
+	}
+	_, backoff := sameProviderRetryPolicy(sel.retry)
+	if sleepCtx(ctx, min(max(backoff(0), 10*time.Millisecond), 4*time.Second)) {
+		return ctx.Err()
+	}
+	return nil
+}
+
+func (w *pinWait) recovered(sel taskLLMSelection, hooks taskLLMStreamHooks) {
+	if w.waiting && hooks.waitStatus != nil {
+		hooks.waitStatus(sel, false, nil)
+	}
+}
+
 func parseTaskID(id string) (int64, error) {
 	n, err := strconv.ParseInt(id, 10, 64)
 	if err != nil || n <= 0 {
@@ -316,6 +383,21 @@ func parseTaskID(id string) (int64, error) {
 func (r *taskLLMRuntime) streamHooks() taskLLMStreamHooks {
 	return taskLLMStreamHooks{
 		current: func(ctx context.Context) (taskLLMSelection, error) { return r.currentFor(ctx) },
+		waitStatus: func(sel taskLLMSelection, waiting bool, cause error) {
+			status := "recovered"
+			if waiting {
+				status = "waiting"
+			}
+			summary := fmt.Sprintf("Pinned LLM profile #%d %s", sel.profileID, status)
+			detail := summary
+			if cause != nil {
+				detail = cause.Error()
+			}
+			log.Printf("[task-llm] task %s: %s", r.taskID, summary)
+			if sel.task != nil && r.s.engine != nil {
+				r.s.engine.emitActivity(sel.task, db.Activity{Worker: "worker", Kind: "llm_pin_" + status, Summary: summary, Detail: detail})
+			}
+		},
 		recordHealth: func(ctx context.Context, profileID int64, stream, committed bool, err error) {
 			if profileID == 0 || r.s == nil || r.s.llmHealth == nil {
 				return
@@ -361,9 +443,18 @@ func completeTaskLLM(ctx context.Context, taskID string, req llm.CompletionReque
 	// (same-provider retries and profile failover). Each attempt is already billed
 	// once by the recorder below; this sum only feeds the caller's accounting.
 	var total llm.Usage
+	var wait pinWait
 	for {
+		if ctx.Err() != nil {
+			return llm.Message{}, "", total, ctx.Err()
+		}
 		selection, err := hooks.current(ctx)
 		if err != nil {
+			if selection.strictPin && !isTaskLLMRuntimeError(err) {
+				if err = wait.pause(ctx, selection, err, hooks); err == nil {
+					continue
+				}
+			}
 			return llm.Message{}, "", total, err
 		}
 		var (
@@ -382,7 +473,7 @@ func completeTaskLLM(ctx context.Context, taskID string, req llm.CompletionReque
 				hooks.recordHealth(ctx, selection.healthProfileID, false, false, callErr)
 			}
 			if callErr != nil && ctx.Err() == nil &&
-				attempt < retries && isRetryableStreamError(callErr) {
+				!selection.strictPin && attempt < retries && isRetryableStreamError(callErr) {
 				backoff := backoffOf(attempt)
 				log.Printf("[task-llm] task %s non-streaming call failed, retrying on the same provider after %v (%d/%d): %v",
 					taskID, backoff, attempt+1, retries, callErr)
@@ -392,6 +483,20 @@ func completeTaskLLM(ctx context.Context, taskID string, req llm.CompletionReque
 				continue
 			}
 			break
+		}
+		if selection.strictPin {
+			if callErr == nil {
+				wait.recovered(selection, hooks)
+				return msg, sr, total, nil
+			}
+			if ctx.Err() == nil && (isQuotaExhaustedError(callErr) || isRetryableStreamError(callErr)) {
+				if err := wait.pause(ctx, selection, callErr, hooks); err == nil {
+					continue
+				} else {
+					callErr = err
+				}
+			}
+			return llm.Message{}, "", total, &taskLLMError{taskID: taskID, cause: callErr}
 		}
 		if callErr == nil {
 			resetLLMFailStreak(taskID, selection.profileID)
@@ -436,9 +541,19 @@ func completeTaskLLM(ctx context.Context, taskID string, req llm.CompletionReque
 
 func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest, hooks taskLLMStreamHooks) iter.Seq2[llm.StreamEvent, error] {
 	return func(yield func(llm.StreamEvent, error) bool) {
+		var wait pinWait
 		for {
+			if ctx.Err() != nil {
+				yield(llm.StreamEvent{}, ctx.Err())
+				return
+			}
 			selection, err := hooks.current(ctx)
 			if err != nil {
+				if selection.strictPin && !isTaskLLMRuntimeError(err) {
+					if err = wait.pause(ctx, selection, err, hooks); err == nil {
+						continue
+					}
+				}
 				yield(llm.StreamEvent{}, err)
 				return
 			}
@@ -518,7 +633,7 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 					pending = nil
 				}
 				if streamErr != nil && !committed && ctx.Err() == nil &&
-					attempt < retries && isRetryableStreamError(streamErr) {
+					!selection.strictPin && attempt < retries && isRetryableStreamError(streamErr) {
 					backoff := backoffOf(attempt)
 					log.Printf("[task-llm] task %s pre-commit stream failure, retrying on the same provider after %v (%d/%d): %v",
 						taskID, backoff, attempt+1, retries, streamErr)
@@ -530,8 +645,23 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 				}
 				break
 			}
+			if selection.strictPin && streamErr != nil {
+				if !committed && ctx.Err() == nil && (isQuotaExhaustedError(streamErr) || isRetryableStreamError(streamErr)) {
+					if err := wait.pause(ctx, selection, streamErr, hooks); err == nil {
+						continue
+					} else {
+						streamErr = err
+					}
+				}
+				yield(llm.StreamEvent{}, &taskLLMError{taskID: taskID, cause: streamErr})
+				return
+			}
 			if streamErr == nil {
-				resetLLMFailStreak(taskID, selection.profileID)
+				if selection.strictPin {
+					wait.recovered(selection, hooks)
+				} else {
+					resetLLMFailStreak(taskID, selection.profileID)
+				}
 				for _, buffered := range pending {
 					if !forward(buffered) {
 						return
@@ -861,7 +991,7 @@ func (s *Server) syncTaskLLMState(pt *db.Task) {
 	id := fmt.Sprintf("%d", pt.ID)
 	s.m.mu.Lock()
 	if task := s.m.tasks[id]; task != nil {
-		task.setLLMState(pt.LLMProfileID, pt.ActiveLLMProfileID, pt.LLMProfileIDs, pt.LLMChainRevision, pt.LLMFailoverState, pt.LLMFailoverReason, pt.LLMRotate)
+		task.setLLMState(pt.LLMProfileID, pt.ActiveLLMProfileID, pt.LLMProfileIDs, pt.LLMChainRevision, pt.LLMFailoverState, pt.LLMFailoverReason, pt.LLMRotate, pt.LLMPin)
 	}
 	s.m.mu.Unlock()
 }

@@ -411,11 +411,12 @@ FROM task_llm_profiles WHERE task_id=$1 ORDER BY position`, taskID)
 
 // ReplaceTaskLLMProfiles atomically replaces and resets the explicit task chain.
 // activeProfileID=0 selects the first entry. An empty list restores the existing
-// agent-binding/global fallback behavior.
+// agent-binding/global fallback behavior. Optional modes are rotate, then pin;
+// omitted or nil flags preserve their persisted values.
 // Terminal (done/failed/timeout) tasks may also edit the chain: after a task ends the
 // main agent conversation still uses this chain, so it must be replaceable when the
 // models on it become unavailable — otherwise a completed task could never be interacted with again.
-func (d *DB) ReplaceTaskLLMProfiles(taskID int64, profileIDs []int64, activeProfileID int64, rotate ...*bool) error {
+func (d *DB) ReplaceTaskLLMProfiles(taskID int64, profileIDs []int64, activeProfileID int64, modes ...*bool) error {
 	tx, err := d.Begin()
 	if err != nil {
 		return err
@@ -425,10 +426,20 @@ func (d *DB) ReplaceTaskLLMProfiles(taskID int64, profileIDs []int64, activeProf
 	// DeleteProfile. Inserts below may take KEY SHARE locks on llm_profiles for
 	// their foreign keys, so the task row must be locked before any of them.
 	var lockedID int64
-	if err := tx.QueryRow(`SELECT id FROM tasks WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, taskID).Scan(&lockedID); err != nil {
+	var rotate, pin bool
+	if err := tx.QueryRow(`SELECT id, llm_rotate, llm_pin FROM tasks WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, taskID).Scan(&lockedID, &rotate, &pin); err != nil {
 		if err == sql.ErrNoRows {
 			return fmt.Errorf("task %d not found", taskID)
 		}
+		return err
+	}
+	if len(modes) > 0 && modes[0] != nil {
+		rotate = *modes[0]
+	}
+	if len(modes) > 1 && modes[1] != nil {
+		pin = *modes[1]
+	}
+	if err := ValidateTaskLLMModes(rotate, pin, profileIDs); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM task_llm_profiles WHERE task_id=$1`, taskID); err != nil {
@@ -455,14 +466,10 @@ func (d *DB) ReplaceTaskLLMProfiles(taskID int64, profileIDs []int64, activeProf
 	if activeProfileID > 0 {
 		active = activeProfileID
 	}
-	var rotation any
-	if len(rotate) > 0 && rotate[0] != nil {
-		rotation = *rotate[0]
-	}
 	if _, err := tx.Exec(`UPDATE tasks
 SET active_llm_profile_id=$2, llm_profile_id=$2, llm_chain_revision=llm_chain_revision+1,
-llm_rotate=COALESCE($3::boolean,llm_rotate)
-WHERE id=$1`, taskID, active, rotation); err != nil {
+llm_rotate=$3, llm_pin=$4
+WHERE id=$1`, taskID, active, rotate, pin); err != nil {
 		return err
 	}
 	return tx.Commit()

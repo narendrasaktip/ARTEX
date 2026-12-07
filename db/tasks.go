@@ -37,6 +37,7 @@ type Task struct {
 	// LLMRotate: per-intent chain-head rotation switch (#85); false = classic
 	// ordered failover from the active head.
 	LLMRotate     bool       `json:"llm_rotate"`
+	LLMPin        bool       `json:"llm_pin"`
 	SourceTaskIDs []int64    `json:"source_task_ids,omitempty"`
 	CompanyIDs    []int64    `json:"company_ids,omitempty"`
 	ParentRef     string     `json:"parent_ref,omitempty"` // parent task id (recorded by orchestration spawn; empty=top level)
@@ -180,6 +181,8 @@ type TaskCreateOptions struct {
 	// chain instead of the single active head. nil = off (default), preserving
 	// the ordered-failover semantics.
 	LLMRotate *bool
+	// LLMPin enables stable worker-slot profile assignment; nil defaults off.
+	LLMPin *bool
 	// TargetGate controls the approval gate for asset targets. When nil, it
 	// defaults ON for any task with a scope (CompanyIDs or InterceptRules) and
 	// OFF for unscoped tasks; pass an explicit false pointer to opt out.
@@ -193,9 +196,25 @@ type TaskCreateOptions struct {
 	CompanyScopeByAgent bool
 }
 
+// ValidateTaskLLMModes preserves legacy rotation rules while validating pin mode.
+func ValidateTaskLLMModes(rotate, pin bool, profileIDs []int64) error {
+	if rotate && pin {
+		return fmt.Errorf("llm_rotate and llm_pin cannot both be enabled")
+	}
+	if pin && len(profileIDs) == 0 {
+		return fmt.Errorf("llm_pin requires selected LLM profiles")
+	}
+	return nil
+}
+
 // CreateTaskWithOptions creates an exploration, task, direct source relations,
 // and the ordered task LLM chain in one transaction.
 func (d *DB) CreateTaskWithOptions(description, goal string, opts TaskCreateOptions) (*Task, error) {
+	rotate := opts.LLMRotate != nil && *opts.LLMRotate
+	pin := opts.LLMPin != nil && *opts.LLMPin
+	if err := ValidateTaskLLMModes(rotate, pin, opts.LLMProfileIDs); err != nil {
+		return nil, err
+	}
 	if len(opts.SourceTaskIDs) > MaxTaskSourceCount {
 		return nil, fmt.Errorf("too many source tasks: got %d, maximum is %d", len(opts.SourceTaskIDs), MaxTaskSourceCount)
 	}
@@ -265,11 +284,8 @@ VALUES ($1, 'fact', $2, 0, 'origin', 'system')`, expID, string(originPayload)); 
 		PlanQuietMode:   quietMode,
 		CoverageEnabled: coverageEnabled,
 	}
-	rotate := false
-	if opts.LLMRotate != nil {
-		rotate = *opts.LLMRotate
-	}
 	t.LLMRotate = rotate
+	t.LLMPin = pin
 	hasScope := len(opts.CompanyIDs) > 0 || len(opts.InterceptRules) > 0
 	targetGateOptOut := false
 	if opts.TargetGate != nil {
@@ -283,9 +299,9 @@ VALUES ($1, 'fact', $2, 0, 'origin', 'system')`, expID, string(originPayload)); 
 	}
 	t.Workers = opts.Workers
 	if err := tx.QueryRow(`
-INSERT INTO tasks(name, category_id, description, goal, exploration_id, llm_profile_id, active_llm_profile_id, timeout_seconds, plan_heartbeat_seconds, plan_quiet_mode, coverage_enabled, llm_rotate, target_gate, target_gate_opt_out, workers)
-VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-RETURNING id, status, paused, created_at`, opts.Name, opts.CategoryID, description, goal, expID, active, opts.TimeoutSeconds, opts.PlanHeartbeatSeconds, quietMode, coverageEnabled, rotate, t.TargetGate, targetGateOptOut, opts.Workers).Scan(&t.ID, &t.Status, &t.Paused, &t.CreatedAt); err != nil {
+INSERT INTO tasks(name, category_id, description, goal, exploration_id, llm_profile_id, active_llm_profile_id, timeout_seconds, plan_heartbeat_seconds, plan_quiet_mode, coverage_enabled, llm_rotate, llm_pin, target_gate, target_gate_opt_out, workers)
+VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+RETURNING id, status, paused, created_at`, opts.Name, opts.CategoryID, description, goal, expID, active, opts.TimeoutSeconds, opts.PlanHeartbeatSeconds, quietMode, coverageEnabled, rotate, pin, t.TargetGate, targetGateOptOut, opts.Workers).Scan(&t.ID, &t.Status, &t.Paused, &t.CreatedAt); err != nil {
 		return nil, err
 	}
 	if err := insertTaskRelations(tx, t.ID, opts.SourceTaskIDs); err != nil {
@@ -412,11 +428,11 @@ func insertTaskLLMProfiles(tx *sql.Tx, taskID int64, profileIDs []int64) error {
 
 const taskCols = `id, COALESCE(name,''), category_id,
 COALESCE((SELECT category.name FROM task_categories category WHERE category.id=tasks.category_id),''),
-description, goal, exploration_id, status, paused, queued, queued_at, COALESCE(queue_mode,''), llm_profile_id, active_llm_profile_id, COALESCE(parent_ref,''), pinned_at, created_at, completed_at, COALESCE(timeout_seconds,0), COALESCE(plan_heartbeat_seconds,300), COALESCE(plan_quiet_mode,true), COALESCE(coverage_enabled,true), COALESCE(llm_rotate,false), first_run_at, deadline_at, target_gate, COALESCE(workers,0)`
+description, goal, exploration_id, status, paused, queued, queued_at, COALESCE(queue_mode,''), llm_profile_id, active_llm_profile_id, COALESCE(parent_ref,''), pinned_at, created_at, completed_at, COALESCE(timeout_seconds,0), COALESCE(plan_heartbeat_seconds,300), COALESCE(plan_quiet_mode,true), COALESCE(coverage_enabled,true), COALESCE(llm_rotate,false), COALESCE(llm_pin,false), first_run_at, deadline_at, target_gate, COALESCE(workers,0)`
 
 func scanTask(sc interface{ Scan(...any) error }) (*Task, error) {
 	var t Task
-	if err := sc.Scan(&t.ID, &t.Name, &t.CategoryID, &t.CategoryName, &t.Description, &t.Goal, &t.ExplorationID, &t.Status, &t.Paused, &t.Queued, &t.QueuedAt, &t.QueueMode, &t.LLMProfileID, &t.ActiveLLMProfileID, &t.ParentRef, &t.PinnedAt, &t.CreatedAt, &t.CompletedAt, &t.TimeoutSeconds, &t.PlanHeartbeatSeconds, &t.PlanQuietMode, &t.CoverageEnabled, &t.LLMRotate, &t.FirstRunAt, &t.DeadlineAt, &t.TargetGate, &t.Workers); err != nil {
+	if err := sc.Scan(&t.ID, &t.Name, &t.CategoryID, &t.CategoryName, &t.Description, &t.Goal, &t.ExplorationID, &t.Status, &t.Paused, &t.Queued, &t.QueuedAt, &t.QueueMode, &t.LLMProfileID, &t.ActiveLLMProfileID, &t.ParentRef, &t.PinnedAt, &t.CreatedAt, &t.CompletedAt, &t.TimeoutSeconds, &t.PlanHeartbeatSeconds, &t.PlanQuietMode, &t.CoverageEnabled, &t.LLMRotate, &t.LLMPin, &t.FirstRunAt, &t.DeadlineAt, &t.TargetGate, &t.Workers); err != nil {
 		return nil, err
 	}
 	t.Pinned = t.PinnedAt != nil

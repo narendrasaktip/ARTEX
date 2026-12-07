@@ -18,13 +18,15 @@ import {
   ComboboxValue,
 } from "@/components/ui/combobox";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { LLMProfile } from "@/lib/types";
 
 interface TaskLLMProfileChainProps {
   rotate?: boolean;
+  pin?: boolean;
+  onPinChange?: (pin: boolean) => void;
+  workerCount?: number;
   onRotateChange?: (rotate: boolean) => void;
   profiles: LLMProfile[];
   value: string[];
@@ -50,6 +52,9 @@ function ProfileRoleBadge({ index, currentIndex }: { index: number; currentIndex
 
 export function TaskLLMProfileChain({
   rotate = false,
+  pin = false,
+  onPinChange,
+  workerCount = 0,
   onRotateChange,
   profiles,
   value,
@@ -63,7 +68,9 @@ export function TaskLLMProfileChain({
   const rotationID = React.useId();
   const [workerBinding, setWorkerBinding] = React.useState<number | null>(null);
   const [bindingCheckFailed, setBindingCheckFailed] = React.useState(false);
-  const [workers, setWorkers] = React.useState(0);
+  const [globalWorkers, setGlobalWorkers] = React.useState<number | null>(null);
+  const workers = workerCount > 0 ? workerCount : globalWorkers;
+  const slotMode = pin ? true : rotate;
   React.useEffect(() => {
     api
       .agents()
@@ -71,8 +78,8 @@ export function TaskLLMProfileChain({
       .catch(() => setBindingCheckFailed(true));
     api
       .settings()
-      .then((s) => setWorkers(s.workers ?? 0))
-      .catch(() => setWorkers(0));
+      .then((s) => setGlobalWorkers(s.workers && s.workers > 0 ? s.workers : null))
+      .catch(() => setGlobalWorkers(null));
   }, []);
   const profilesByID = React.useMemo(() => new Map(profiles.map((profile) => [profile.id, profile])), [profiles]);
   const itemIDs = React.useMemo(() => profiles.map((profile) => profile.id), [profiles]);
@@ -115,50 +122,113 @@ export function TaskLLMProfileChain({
     <div className="flex flex-col gap-3">
       {onRotateChange && (
         <div className="flex flex-col gap-2">
-          <label htmlFor={rotationID} className="flex items-center justify-between gap-3 font-medium text-sm">
-            {t("Enable multi-LLM worker rotation")}
-            <Switch id={rotationID} checked={rotate} onCheckedChange={onRotateChange} disabled={disabled} />
+          <label htmlFor={rotationID} className="font-medium text-sm">
+            {t("Worker LLM mode")}
           </label>
+          <Select
+            value={pin ? "pin" : rotate ? "rotate" : "failover"}
+            onValueChange={(mode) => {
+              onRotateChange?.(mode === "rotate");
+              onPinChange?.(mode === "pin");
+            }}
+            disabled={disabled}
+          >
+            <SelectTrigger id={rotationID} className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="failover">{t("Failover")}</SelectItem>
+                <SelectItem value="rotate">{t("Rotate")}</SelectItem>
+                {onPinChange && <SelectItem value="pin">{t("Pin")}</SelectItem>}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
           <p className="text-muted-foreground text-xs">
-            {rotate
+            {pin
               ? t(
-                  "New worker intents use the selected profiles in round-robin order. Independent workers can run on different providers simultaneously. Other roles keep the current profile.",
+                  "Pin strictly assigns each worker slot to the selected profile at (ordinal - 1) modulo profile count. No cross-profile failover; retries wait for that same profile until cancellation or the task time budget expires.",
                 )
-              : t(
-                  "Ordered failover: workers share the current profile and switch after quota exhaustion or repeated provider failures.",
-                )}
+              : rotate
+                ? t(
+                    "Rotate gives each stable worker slot a preferred profile, not a new profile per intent. Unavailable profiles can fail over to another selected profile.",
+                  )
+                : t(
+                    "Ordered failover: workers share the current profile and switch after quota exhaustion or repeated provider failures.",
+                  )}
           </p>
-          {rotate && value.length < 2 && (
+          {slotMode && (
+            <p className="text-muted-foreground text-xs">
+              {t("Other roles retain their agent bindings and task failover behavior.")}
+            </p>
+          )}
+          {pin && (
+            <p role="alert" className="text-amber-600 text-xs">
+              {t(
+                "Profile quota is shared: exhaustion or cooldown affects every slot using that profile, not just one slot.",
+              )}
+            </p>
+          )}
+          {pin && value.length === 0 && (
+            <p role="alert" className="text-amber-600 text-xs">
+              {t("Pin requires at least one selected profile.")}
+            </p>
+          )}
+          {pin && workerBinding != null && (
+            <p role="alert" className="text-amber-600 text-xs">
+              {t(
+                "Strict Pin conflicts with a Worker agent binding to a different profile. The backend rejects that conflict; set Worker to follow the task in Agent settings.",
+              )}
+            </p>
+          )}
+          {pin && bindingCheckFailed && (
+            <p role="alert" className="text-amber-600 text-xs">
+              {t(
+                "Worker binding could not be checked. The backend rejects strict Pin if the Worker agent is bound to a different profile; verify Agent settings.",
+              )}
+            </p>
+          )}
+          {rotate && !pin && value.length < 2 && (
             <p className="text-amber-600 text-xs">
               {t("Select at least two profiles to distribute work across providers.")}
             </p>
           )}
-          {rotate && workerBinding != null && (
+          {rotate && !pin && workerBinding != null && (
             <p role="alert" className="text-amber-600 text-xs">
               {t(
                 "Worker has a fixed model binding, which overrides rotation. Set Worker’s model to follow the task in Agent settings to use these profiles.",
               )}
             </p>
           )}
-          {rotate && bindingCheckFailed && (
+          {rotate && !pin && bindingCheckFailed && (
             <p className="text-amber-600 text-xs">
               {t(
                 "Worker binding could not be checked. A fixed Worker model overrides rotation; verify Agent settings.",
               )}
             </p>
           )}
-          {rotate && (
+          {rotate && !pin && (
             <p className="text-muted-foreground text-xs">
               {t(
-                "Set concurrent worker count to at least 2 in System settings before starting the task. In-flight calls keep their provider. Exhausted profiles are skipped until the chain is reset.",
+                "Use at least two concurrent workers to use different profiles simultaneously. The task worker count overrides System settings. In-flight calls keep their provider; Rotate skips exhausted profiles until reset.",
               )}
             </p>
           )}
-          {rotate && value.length > 0 && (
+          {slotMode && value.length > 0 && (
             <div className="grid gap-1 rounded-lg border border-dashed p-2.5">
-              <span className="font-medium text-xs">{t("Worker slot → profile")}</span>
+              <span
+                className="font-medium text-xs"
+                title={t("Slot ordinals are stable; the selected profile order repeats modulo the profile count.")}
+              >
+                {t("Worker slot → profile")}
+              </span>
+              {workers == null && (
+                <p className="text-muted-foreground text-xs">
+                  {t("Worker count unavailable; showing one profile cycle, not the actual slot count.")}
+                </p>
+              )}
               <div className="flex flex-wrap gap-1.5">
-                {Array.from({ length: Math.max(workers, 1) }, (_, i) => {
+                {Array.from({ length: workers ?? value.length }, (_, i) => {
                   const id = value[i % value.length];
                   return (
                     <Badge key={i} variant="secondary" className="font-mono text-xs">
@@ -167,7 +237,7 @@ export function TaskLLMProfileChain({
                   );
                 })}
               </div>
-              {workers > value.length && (
+              {workers != null && workers > value.length && (
                 <p className="text-muted-foreground text-xs">
                   {t(
                     "Slots beyond the chain length wrap around, so several workers share a profile. Raise the chain length to spread across more providers.",
@@ -244,8 +314,10 @@ export function TaskLLMProfileChain({
                     </p>
                   </div>
                 </div>
-                {rotate ? (
-                  <Badge variant="secondary">{t("Rotation {n}", { n: index + 1 })}</Badge>
+                {slotMode ? (
+                  <Badge variant="secondary">
+                    {pin ? t("Pin {n}", { n: index + 1 }) : t("Rotation {n}", { n: index + 1 })}
+                  </Badge>
                 ) : (
                   <ProfileRoleBadge index={index} currentIndex={currentIndex} />
                 )}
@@ -289,7 +361,9 @@ export function TaskLLMProfileChain({
 
       {onActiveProfileChange && value.length > 0 && (
         <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-          <span className="font-medium text-sm">{rotate ? t("Planner / failover profile") : t("Current profile")}</span>
+          <span className="font-medium text-sm">
+            {slotMode ? t("Planner / failover profile") : t("Current profile")}
+          </span>
           <Select
             value={activeProfileId && value.includes(activeProfileId) ? activeProfileId : value[0]}
             onValueChange={onActiveProfileChange}

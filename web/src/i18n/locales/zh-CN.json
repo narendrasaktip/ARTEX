@@ -2825,5 +2825,21 @@
   "<b>Rotation</b>: a comma-separated list rotates one entry per 120 s (a failed entry is skipped for 60 s), so a target that bans this IP is reached from the next. Only the first entry is injected on the capture-off bash path; the MITM and the sandbox egress proxy rotate over the whole list.": "<b>轮询</b>：逗号分隔的列表每 120 秒轮换一个条目（失败条目跳过 60 秒），因此封禁此 IP 的目标会由下一个 IP 访问。关闭抓包时只有第一个条目被注入 bash 路径；MITM 和沙箱出口代理会轮换整个列表。",
   "A dedicated egress proxy used only to reach search endpoints (VPN/SOCKS etc.). Leave it empty to reuse the global proxy. Unrelated to the traffic-recording MITM proxy.": "独立出口代理，仅用于访问搜索端点（VPN/SOCKS 等）。与记录流量的 MITM 代理无关；网络不通时经此代理访问。",
   "http://host:port or socks5://host:port (empty = global proxy)": "http://host:port 或 socks5://host:port（留空=直连）",
-  "Sources: <b>Keenable</b> (keyless, optional key), <b>DuckDuckGo (ddgs)</b> (no key needed, but rate-limits a datacenter address), <b>Brave (free tier)</b> (requires a Brave API Key), <b>Tavily</b> (requires a Tavily API Key) or <b>DeepSeek</b> (reuses the current LLM config). When the master switch is off, the per-agent web search switches are unavailable.": "来源：<b>DuckDuckGo（ddgs）</b>（无需密钥）、<b>Brave（免费额度）</b>（需要 Brave API 密钥）、<b>Tavily</b>（需要 Tavily API 密钥）或 <b>DeepSeek</b>（复用当前 LLM 配置）。总开关关闭时，各智能体的网页搜索开关不可用。"
+  "Sources: <b>Keenable</b> (keyless, optional key), <b>DuckDuckGo (ddgs)</b> (no key needed, but rate-limits a datacenter address), <b>Brave (free tier)</b> (requires a Brave API Key), <b>Tavily</b> (requires a Tavily API Key) or <b>DeepSeek</b> (reuses the current LLM config). When the master switch is off, the per-agent web search switches are unavailable.": "来源：<b>DuckDuckGo（ddgs）</b>（无需密钥）、<b>Brave（免费额度）</b>（需要 Brave API 密钥）、<b>Tavily</b>（需要 Tavily API 密钥）或 <b>DeepSeek</b>（复用当前 LLM 配置）。总开关关闭时，各智能体的网页搜索开关不可用。",
+  "Worker LLM mode": "Worker LLM 模式",
+  "Failover": "故障转移",
+  "Rotate": "轮换",
+  "Worker pin ({count})": "固定 Worker（{count}）",
+  "Pin {n}": "固定 {n}",
+  "Pin requires at least one selected profile.": "固定模式至少需要选择一个配置。",
+  "Other roles retain their agent bindings and task failover behavior.": "其他角色保留其智能体绑定和任务故障转移行为。",
+  "Profile quota is shared: exhaustion or cooldown affects every slot using that profile, not just one slot.": "配置配额共享：耗尽或冷却会影响使用该配置的所有槽位，而非单个槽位。",
+  "Slot ordinals are stable; the selected profile order repeats modulo the profile count.": "槽位序号稳定；所选配置顺序按配置数量取模循环。",
+  "Worker count unavailable; showing one profile cycle, not the actual slot count.": "无法获取 Worker 数量；仅展示一轮配置循环，并非实际槽位数量。",
+  "Worker modes use stable slot ordinals, not per-intent rotation. In-flight calls keep their provider. Saving resets exhausted profiles.": "Worker 模式使用稳定槽位序号，而非逐意图轮换。进行中的调用保留原提供商。保存会重置已耗尽的配置。",
+  "Pin strictly assigns each worker slot to the selected profile at (ordinal - 1) modulo profile count. No cross-profile failover; retries wait for that same profile until cancellation or the task time budget expires.": "固定模式严格将每个 Worker 槽位分配到所选配置的 (序号 - 1) 对配置数量取模的位置。不跨配置故障转移；重试等待同一配置，直到取消或任务时间预算耗尽。",
+  "Rotate gives each stable worker slot a preferred profile, not a new profile per intent. Unavailable profiles can fail over to another selected profile.": "轮换为每个稳定 Worker 槽位设置首选配置，而非每个意图更换配置。配置不可用时可转移到其他已选配置。",
+  "Strict Pin conflicts with a Worker agent binding to a different profile. The backend rejects that conflict; set Worker to follow the task in Agent settings.": "严格固定与 Worker 智能体绑定到不同配置冲突。后端会拒绝此冲突；请在智能体设置中让 Worker 跟随任务。",
+  "Worker binding could not be checked. The backend rejects strict Pin if the Worker agent is bound to a different profile; verify Agent settings.": "无法检查 Worker 绑定。如果 Worker 智能体绑定到不同配置，后端将拒绝严格固定；请检查智能体设置。",
+  "Use at least two concurrent workers to use different profiles simultaneously. The task worker count overrides System settings. In-flight calls keep their provider; Rotate skips exhausted profiles until reset.": "至少使用两个并发 Worker 才能同时使用不同配置。任务 Worker 数量覆盖系统设置。进行中的调用保留原提供商；轮换会跳过已耗尽的配置，直到重置。"
 }

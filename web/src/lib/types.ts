@@ -33,6 +33,7 @@ export interface Task {
   llm_profile_id?: number; // LLM profile used; absent = default profile
   llm_profile_ids?: number[]; // ordered task-level failover chain
   llm_rotate?: boolean;
+  llm_pin?: boolean; // defaults to false; strict worker-slot profile assignment
   active_llm_profile_id?: number; // profile used by the next LLM call
   llm_failover_state?: "default" | "ready" | "chain_exhausted" | string;
   llm_failover_reason?: string;

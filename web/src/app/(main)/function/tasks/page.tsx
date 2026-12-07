@@ -3335,6 +3335,7 @@ function CreateTaskSheet({
   const [companyIDs, setCompanyIDs] = React.useState<number[]>([]);
   const [llmProfileIDs, setLLMProfileIDs] = React.useState<string[]>([]);
   const [llmRotate, setLLMRotate] = React.useState(false);
+  const [llmPin, setLLMPin] = React.useState(false);
   const [creating, setCreating] = React.useState(false);
   const [timeoutMin, setTimeoutMin] = React.useState(""); // task-level timeout (minutes); empty/0 = no limit
   const [heartbeatMin, setHeartbeatMin] = React.useState("10"); // planner heartbeat (minutes); default 10, minimum 10 (matching the backend)
@@ -3393,6 +3394,10 @@ function CreateTaskSheet({
       toast.error(t("Link up to {count} source tasks", { count: MAX_SOURCE_TASKS }));
       return;
     }
+    if (llmPin && llmProfileIDs.length === 0) {
+      toast.error(t("Pin requires at least one selected profile."));
+      return;
+    }
     setCreating(true);
     try {
       const timeoutSec = Math.max(0, Math.floor(Number(timeoutMin) || 0)) * 60;
@@ -3404,6 +3409,7 @@ function CreateTaskSheet({
         goal: goal.trim(),
         llmProfileIds: llmProfileIDs.map(Number),
         llmRotate,
+        llmPin,
         sourceTaskIds: sourceTaskIDs,
         companyIds: companyIDs,
         timeoutSeconds: timeoutSec,
@@ -3433,6 +3439,7 @@ function CreateTaskSheet({
       setCompanyIDs([]);
       setLLMProfileIDs([]);
       setLLMRotate(false);
+      setLLMPin(false);
       setTimeoutMin("");
       setHeartbeatMin("10");
       setWorkers("");
@@ -3612,6 +3619,9 @@ function CreateTaskSheet({
                 profiles={profiles}
                 value={llmProfileIDs}
                 rotate={llmRotate}
+                pin={llmPin}
+                onPinChange={setLLMPin}
+                workerCount={Number(workers) || 0}
                 onRotateChange={setLLMRotate}
                 onValueChange={setLLMProfileIDs}
                 inputId="llm-profiles"

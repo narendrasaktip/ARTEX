@@ -326,6 +326,7 @@ export const api = {
     goal: string;
     llmProfileIds?: number[];
     llmRotate?: boolean;
+    llmPin?: boolean;
     sourceTaskIds?: string[];
     companyIds?: number[];
     timeoutSeconds?: number;
@@ -343,6 +344,7 @@ export const api = {
       goal: input.goal,
       llm_profile_ids: input.llmProfileIds ?? [],
       llm_rotate: input.llmRotate ?? false,
+      llm_pin: input.llmPin ?? false,
       source_task_ids: input.sourceTaskIds ?? [],
       company_ids: input.companyIds ?? [],
       timeout_seconds: input.timeoutSeconds ?? 0,
@@ -383,11 +385,18 @@ export const api = {
     input: Partial<Pick<TaskTemplate, "name" | "description" | "goal" | "category_id" | "intercept_rules">>,
   ) => patch<TaskTemplate>(`/task-templates/${id}`, input),
   deleteTaskTemplate: (id: number) => del<{ deleted: number }>(`/task-templates/${id}`),
-  updateTaskLLMProfiles: (id: string, llmProfileIds: number[], activeLLMProfileId?: number, llmRotate?: boolean) =>
+  updateTaskLLMProfiles: (
+    id: string,
+    llmProfileIds: number[],
+    activeLLMProfileId?: number,
+    llmRotate?: boolean,
+    llmPin?: boolean,
+  ) =>
     put<{
       id: string;
       llm_profile_ids: number[];
       llm_rotate: boolean;
+      llm_pin?: boolean;
       active_llm_profile_id?: number;
       llm_failover_state: string;
       reopened_intents: number;
@@ -396,6 +405,7 @@ export const api = {
       llm_profile_ids: llmProfileIds,
       active_llm_profile_id: activeLLMProfileId ?? null,
       llm_rotate: llmRotate,
+      llm_pin: llmPin,
     }),
   deleteTask: (id: string, options: DeleteTaskOptions) => del<DeleteTaskResult>(`/tasks/${id}`, options),
   controlTask: (id: string, action: "pause" | "resume" | "resume_planning") =>
@@ -1057,13 +1067,14 @@ export const api = {
   setSettings: (patch: Partial<Settings>) => put<Settings>(`/settings`, patch),
   noiseStatus: () => get<import("@/lib/types").NoiseStatus>(`/settings/noise`),
   // Dial every pasted global proxy and report per-entry success.
-  testGlobalProxy: (patch: { global_proxy?: string }) => post<{
-    ok: boolean;
-    error?: string;
-    ok_count?: number;
-    total?: number;
-    results?: { proxy: string; ok: boolean; error?: string }[];
-  }>(`/settings/global-proxy/test`, patch),
+  testGlobalProxy: (patch: { global_proxy?: string }) =>
+    post<{
+      ok: boolean;
+      error?: string;
+      ok_count?: number;
+      total?: number;
+      results?: { proxy: string; ok: boolean; error?: string }[];
+    }>(`/settings/global-proxy/test`, patch),
   // Run a real "test" search with the given (or saved) config to verify it works.
   testWebSearch: (patch: {
     web_search_backend?: string;

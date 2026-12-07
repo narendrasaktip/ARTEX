@@ -1215,6 +1215,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       llm_profile_id: profileIDs[0],
       llm_profile_ids: profileIDs,
       llm_rotate: b.llm_rotate === true,
+      llm_pin: b.llm_pin === true,
       active_llm_profile_id: profileIDs[0],
       llm_failover_state: profileIDs.length ? "ready" : "default",
       source_task_ids: sourceTaskIDs,
@@ -1438,6 +1439,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     if (target) {
       target.llm_profile_ids = ids;
       if (typeof b.llm_rotate === "boolean") target.llm_rotate = b.llm_rotate;
+      if (typeof b.llm_pin === "boolean") target.llm_pin = b.llm_pin;
       target.llm_profile_id = ids[0];
       target.active_llm_profile_id = activeID;
       target.llm_failover_state = ids.length ? "ready" : "default";
@@ -1446,6 +1448,8 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     return {
       id: seg[1],
       llm_profile_ids: ids,
+      llm_rotate: target?.llm_rotate ?? false,
+      llm_pin: target?.llm_pin ?? false,
       active_llm_profile_id: activeID,
       llm_failover_state: ids.length ? "ready" : "default",
       reopened_intents: 0,

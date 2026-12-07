@@ -56,6 +56,7 @@ type TaskDTO struct {
 	LLMProfileIDs      []int64            `json:"llm_profile_ids"`
 	ActiveLLMProfileID *int64             `json:"active_llm_profile_id,omitempty"`
 	LLMRotate          bool               `json:"llm_rotate"`
+	LLMPin             bool               `json:"llm_pin"`
 	LLMFailoverState   string             `json:"llm_failover_state"`
 	LLMFailoverReason  string             `json:"llm_failover_reason,omitempty"`
 	SourceTaskIDs      []string           `json:"source_task_ids"`
@@ -165,6 +166,7 @@ func taskDTO(t *Task, status string) TaskDTO {
 		LLMProfileIDs:      profileIDs,
 		ActiveLLMProfileID: llmState.ActiveID,
 		LLMRotate:          llmState.Rotate,
+		LLMPin:             llmState.Pin,
 		LLMFailoverState:   llmState.FailoverState,
 		LLMFailoverReason:  llmState.FailoverReason,
 		SourceTaskIDs:      sourceIDs,

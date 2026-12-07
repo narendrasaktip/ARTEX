@@ -89,6 +89,7 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
   const [open, setOpen] = React.useState(false);
   const [profileIDs, setProfileIDs] = React.useState<string[]>(() => taskProfileIDs(task));
   const [llmRotate, setLLMRotate] = React.useState(task.llm_rotate ?? false);
+  const [llmPin, setLLMPin] = React.useState(task.llm_pin ?? false);
   const [activeProfileID, setActiveProfileID] = React.useState(
     task.active_llm_profile_id ? String(task.active_llm_profile_id) : (taskProfileIDs(task)[0] ?? ""),
   );
@@ -109,9 +110,11 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
   const activeProfile = profiles.find((profile) => profile.id === activeID);
   const currentLabel = exhausted
     ? t("Configuration chain exhausted")
-    : task.llm_rotate
-      ? t("Worker rotation ({count})", { count: chain.length })
-      : (activeProfile?.name ?? (activeID ? t("Config #{id}", { id: activeID }) : t("Follow default config")));
+    : task.llm_pin
+      ? t("Worker pin ({count})", { count: chain.length })
+      : task.llm_rotate
+        ? t("Worker rotation ({count})", { count: chain.length })
+        : (activeProfile?.name ?? (activeID ? t("Config #{id}", { id: activeID }) : t("Follow default config")));
   const activeIndex = chain.indexOf(activeID);
   const backupCount = activeIndex >= 0 ? Math.max(0, chain.length - activeIndex - 1) : 0;
   const currentTitle = [
@@ -122,7 +125,7 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
     .filter(Boolean)
     .join(" · ");
   let editorDescription = t(
-    "Rotation changes apply to new worker intents. Profile changes apply to subsequent LLM calls; in-flight calls keep their provider. Saving resets exhausted profiles.",
+    "Worker modes use stable slot ordinals, not per-intent rotation. In-flight calls keep their provider. Saving resets exhausted profiles.",
   );
   if (terminal) editorDescription = t("The task has ended; changes only affect subsequent main agent conversations.");
   let saveLabel = t("Save");
@@ -132,6 +135,7 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
   const syncDraft = React.useCallback(() => {
     const next = taskProfileIDs(task);
     setLLMRotate(task.llm_rotate ?? false);
+    setLLMPin(task.llm_pin ?? false);
     setProfileIDs(next);
     setActiveProfileID(task.active_llm_profile_id ? String(task.active_llm_profile_id) : (next[0] ?? ""));
   }, [task]);
@@ -147,6 +151,10 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
   };
 
   const save = async () => {
+    if (llmPin && profileIDs.length === 0) {
+      toast.error(t("Pin requires at least one selected profile."));
+      return;
+    }
     setSaving(true);
     try {
       const result = await api.updateTaskLLMProfiles(
@@ -154,6 +162,7 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
         profileIDs.map(Number),
         activeProfileID ? Number(activeProfileID) : undefined,
         llmRotate,
+        llmPin,
       );
       if (result.switch_event) {
         toast.info(result.switch_event.summary, { id: `task-${task.id}-llm-${result.switch_event.seq}` });
@@ -184,7 +193,7 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
         >
           <BrainIcon data-icon="inline-start" />
           <span className="hidden max-w-36 truncate lg:inline">{currentLabel}</span>
-          {!task.llm_rotate && backupCount > 0 && (
+          {!task.llm_rotate && !task.llm_pin && backupCount > 0 && (
             <span className="hidden text-muted-foreground xl:inline">+{backupCount}</span>
           )}
         </Button>
@@ -192,7 +201,11 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
       <PopoverContent ref={popoverContentRef} align="start" className="w-[min(28rem,calc(100vw-2rem))] gap-4 p-4">
         <PopoverHeader>
           <PopoverTitle>
-            {task.llm_rotate ? t("Task LLM config chain · Worker rotation on") : t("Task LLM config chain")}
+            {task.llm_pin
+              ? t("Worker pin ({count})", { count: chain.length })
+              : task.llm_rotate
+                ? t("Task LLM config chain · Worker rotation on")
+                : t("Task LLM config chain")}
           </PopoverTitle>
           <PopoverDescription>{editorDescription}</PopoverDescription>
         </PopoverHeader>
@@ -212,6 +225,9 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
           profiles={profiles}
           value={profileIDs}
           rotate={llmRotate}
+          pin={llmPin}
+          onPinChange={setLLMPin}
+          workerCount={task.workers ?? 0}
           onRotateChange={setLLMRotate}
           onValueChange={handleProfileIDsChange}
           activeProfileId={activeProfileID}

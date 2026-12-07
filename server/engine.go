@@ -1485,11 +1485,9 @@ func (e *Engine) intentWorkContext(ctx context.Context, t *Task, name ...string)
 	if len(name) > 0 {
 		workCtx = llmrec.WithWorkerSlot(workCtx, name[0])
 	}
-	// Per-intent LLM rotation (#85): the pin travels through the run context
-	// into the provider resolver; non-worker roles and failover keep the active
-	// head. A pinned profile that is exhausted or breaker-tripped still fails
-	// over through the chain (currentFor treats the pin as a dispatch
-	// preference), so a dead profile never strands its slot.
+	// Slot selection travels through the worker context. Rotation remains a
+	// failover preference; strict Pin waits on this slot's profile instead.
+	// Detached runs have no stable slot and must not acquire a strict pin.
 	ordinal := 0
 	if len(name) > 0 {
 		ordinal = workerOrdinal(name[0])
@@ -1497,7 +1495,7 @@ func (e *Engine) intentWorkContext(ctx context.Context, t *Task, name ...string)
 	head, pinned := int64(0), false
 	if ordinal > 0 {
 		head, pinned = t.profileForSlot(ordinal)
-	} else {
+	} else if !t.llmStateSnapshot().Pin {
 		head, pinned = t.nextRotatedProfile()
 	}
 	if pinned {
