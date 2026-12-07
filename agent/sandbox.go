@@ -135,6 +135,26 @@ type sandboxBashTool struct {
 	actool.CoreTool
 }
 
+// InputSchema advertises the runner's real ceiling. The SDK schema says "max
+// 600000" because the local Bash tool clamps there; in sandbox mode the runner
+// honours up to MaxTimeoutMS, so a long sqlmap/nuclei sweep can ask for an hour
+// instead of being told 10 minutes is the limit.
+func (t *sandboxBashTool) InputSchema() map[string]any {
+	s := t.CoreTool.InputSchema()
+	if !SandboxRequired() {
+		return s
+	}
+	props, _ := s["properties"].(map[string]any)
+	if props == nil {
+		return s
+	}
+	props["timeout_ms"] = map[string]any{
+		"type":        "integer",
+		"description": fmt.Sprintf("Timeout in ms (default %d, max %d).", sandbox.DefaultTimeoutMS, sandbox.MaxTimeoutMS),
+	}
+	return s
+}
+
 func (t *sandboxBashTool) Call(ctx context.Context, input json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
 	if !SandboxRequired() {
 		return t.CoreTool.Call(ctx, input, tc)
@@ -148,6 +168,13 @@ func (t *sandboxBashTool) Call(ctx context.Context, input json.RawMessage, tc *a
 	}
 	if strings.TrimSpace(in.Command) == "" {
 		return actool.Errorf("Error: command is required"), nil
+	}
+	// Clamp here rather than let validate.go reject: an over-max ask is a model
+	// mistake, not a reason to fail the command.
+	if in.TimeoutMS <= 0 {
+		in.TimeoutMS = sandbox.DefaultTimeoutMS
+	} else if in.TimeoutMS > sandbox.MaxTimeoutMS {
+		in.TimeoutMS = sandbox.MaxTimeoutMS
 	}
 	workDir := ""
 	var env []string

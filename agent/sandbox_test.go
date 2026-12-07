@@ -79,6 +79,46 @@ func (r unavailableRunner) Exec(context.Context, string, sandbox.ExecRequest) (s
 	return sandbox.ExecResponse{}, r.err
 }
 
+// recordingRunner captures the request so a test can assert the timeout the
+// tool actually sent to the runner.
+type recordingRunner struct{ got sandbox.ExecRequest }
+
+func (r *recordingRunner) Exec(_ context.Context, _ string, req sandbox.ExecRequest) (sandbox.ExecResponse, error) {
+	r.got = req
+	return sandbox.ExecResponse{ExitCode: 0}, nil
+}
+
+// TestSandboxBashClampsTimeout: the SDK schema caps timeout_ms at 600000 for the
+// local tool, but the runner honours MaxTimeoutMS. An over-max ask must clamp,
+// not fail validation, and the schema must advertise the real ceiling.
+func TestSandboxBashClampsTimeout(t *testing.T) {
+	rec := &recordingRunner{}
+	SetSandboxExecutor(&SandboxExecutor{Mode: sandbox.ModeRequired, Runner: rec})
+	t.Cleanup(func() { SetSandboxExecutor(nil) })
+
+	tool := &sandboxBashTool{CoreTool: actool.NewBash()}
+	ctx := WithSandboxRunInfo(context.Background(), SandboxRunInfo{TaskID: "t1", TaskDir: t.TempDir()})
+
+	props, _ := tool.InputSchema()["properties"].(map[string]any)
+	if desc, _ := props["timeout_ms"].(map[string]any)["description"].(string); !strings.Contains(desc, "3600000") {
+		t.Fatalf("schema does not advertise the runner ceiling: %q", desc)
+	}
+
+	for _, tc := range []struct{ in, want int }{
+		{0, sandbox.DefaultTimeoutMS},
+		{99999999, sandbox.MaxTimeoutMS},
+		{30000, 30000},
+	} {
+		raw, _ := json.Marshal(map[string]any{"command": "true", "timeout_ms": tc.in})
+		if _, err := tool.Call(ctx, raw, &actool.ToolContext{}); err != nil {
+			t.Fatalf("timeout_ms=%d: %v", tc.in, err)
+		}
+		if rec.got.TimeoutMS != tc.want {
+			t.Fatalf("timeout_ms=%d sent %d, want %d", tc.in, rec.got.TimeoutMS, tc.want)
+		}
+	}
+}
+
 // TestExecInSandboxDoesNotReportCancelledContext: a tool cut off by the run's
 // own deadline or a pause is not a runner outage; pausing again would be noise.
 func TestExecInSandboxDoesNotReportCancelledContext(t *testing.T) {

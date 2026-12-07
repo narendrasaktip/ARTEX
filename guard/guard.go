@@ -23,8 +23,11 @@ import (
 )
 
 // leaseWait bounds the automatic wait for a held mutation lease before the
-// tool is blocked; the model only retries on a real timeout.
-const leaseWait = 45 * time.Second
+// tool is blocked; the model only retries on a real timeout. 45s was shorter
+// than a typical sqlmap/nuclei run against the same host, so a worker bounced
+// back to the model and burned a turn on a lease that was about to free itself.
+// 120s matches intercept.DefaultLeaseWait and still sits under the 300s cap.
+const leaseWait = 120 * time.Second
 
 // AuditEntry records one gated tool call.
 type AuditEntry struct {
