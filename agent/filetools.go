@@ -87,9 +87,13 @@ func (t *confinedFileTool) Call(ctx context.Context, in json.RawMessage, tc *act
 		defer w.Close()
 		// The model addresses the workspace as /workspace inside the worker
 		// (containerWorkdir); these tools run in the server and see the panel
-		// path. Accept /workspace as an alias of the task directory.
+		// path. Accept /workspace as an alias of the task directory. The ctx
+		// carries it, but the run directory alone already names it, so the alias
+		// does not depend on the ctx plumbing.
 		if info, ok := SandboxRunInfoFromContext(ctx); ok {
 			w.sandboxTaskDir = info.TaskDir
+		} else {
+			w.sandboxTaskDir = taskDirOf(w.dir)
 		}
 		res, err = t.run(w, in, tc)
 		capture = w.captured
@@ -191,6 +195,20 @@ func (w *workRoot) fromWorkspace(p string) string {
 		return p
 	}
 	return filepath.Join(w.sandboxTaskDir, rest)
+}
+
+// taskDirOf derives the task directory from a run directory. A run directory is
+// <base>/tasks/<taskID>/main, <base>/tasks/<taskID>/i<intentID>, or the session
+// directory <base>/sessions/<sessionID> itself. Empty when it cannot tell.
+func taskDirOf(dir string) string {
+	leaf := filepath.Base(dir)
+	if leaf == mainRunDirName || (len(leaf) > 1 && leaf[0] == 'i' && strings.Trim(leaf[1:], "0123456789") == "") {
+		return filepath.Dir(dir)
+	}
+	if filepath.Base(filepath.Dir(dir)) == "sessions" {
+		return dir
+	}
+	return ""
 }
 
 // rel maps a model-supplied path to a path relative to the root. Empty means the

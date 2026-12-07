@@ -324,6 +324,39 @@ func TestConfinedFileToolsAcceptWorkspaceAlias(t *testing.T) {
 	}
 }
 
+// The alias must not depend on the ctx: the run directory alone names the task
+// directory, so a call without SandboxRunInfo still resolves /workspace.
+func TestConfinedFileToolsWorkspaceAliasWithoutCtx(t *testing.T) {
+	base := t.TempDir()
+	work := filepath.Join(base, "tasks", "3", "i7")
+	keys := filepath.Join(base, "keys")
+	for _, d := range []string{work, keys} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(work, "in.txt"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(keys, "jwt.key"), []byte(confinedSecret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tools := map[string]actool.CoreTool{}
+	for _, tl := range defaultTools(base) {
+		tools[tl.Name()] = tl
+	}
+	tc := &actool.ToolContext{WorkingDir: work}
+	raw, _ := json.Marshal(map[string]any{"file_path": "/workspace/i7/in.txt"})
+	res, err := tools["Read"].Call(context.Background(), raw, tc)
+	if err != nil || res.IsError || !strings.Contains(res.Flatten(), "hello") {
+		t.Fatalf("Read /workspace/i7/in.txt without ctx: err=%v res=%s", err, res.Flatten())
+	}
+	raw, _ = json.Marshal(map[string]any{"file_path": "/workspace/../keys/jwt.key"})
+	if res, _ := tools["Read"].Call(context.Background(), raw, tc); !res.IsError {
+		t.Fatalf("Read /workspace/../keys/jwt.key was not refused: %s", res.Flatten())
+	}
+}
+
 // Missing or misplaced working directories fail closed.
 func TestConfinedFileToolsNeedWorkDirUnderBase(t *testing.T) {
 	f := newConfinedFixture(t)
