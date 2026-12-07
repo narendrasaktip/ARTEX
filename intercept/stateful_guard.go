@@ -83,6 +83,7 @@ type WaitLeaseResult struct {
 	Host                    string `json:"host"`
 	HolderIntentID          int64  `json:"holder_intent_id"`
 	WaitedSeconds           int64  `json:"waited_s"`
+	AgeSeconds              int64  `json:"age_s"` // true hold age, not the wait
 	LastHeartbeatAgeSeconds int64  `json:"last_heartbeat_age_s"`
 	TTLSeconds              int64  `json:"ttl_s"`
 	Stale                   bool   `json:"stale"`
@@ -342,6 +343,7 @@ func (g *StatefulTargetGuard) WaitForMutationLease(ctx context.Context, taskID, 
 				Host:                    chost,
 				HolderIntentID:          st.HolderIntentID,
 				WaitedSeconds:           elapsedSeconds(),
+				AgeSeconds:              st.AgeSeconds,
 				LastHeartbeatAgeSeconds: st.LastHeartbeatAgeSeconds,
 				TTLSeconds:              st.TTLSeconds,
 				Stale:                   st.Stale,
@@ -363,6 +365,7 @@ func (g *StatefulTargetGuard) WaitForMutationLease(ctx context.Context, taskID, 
 			Host:                    chost,
 			HolderIntentID:          st.HolderIntentID,
 			WaitedSeconds:           elapsedSeconds(),
+			AgeSeconds:              st.AgeSeconds,
 			LastHeartbeatAgeSeconds: st.LastHeartbeatAgeSeconds,
 			TTLSeconds:              st.TTLSeconds,
 			Stale:                   st.Stale,
@@ -596,7 +599,7 @@ func checkStatefulTool(ctx context.Context, toolName string, input json.RawMessa
 		acquired, st := g.AcquireMutationLeaseStatus(actor.TaskID, h, actor.IntentID)
 		if !acquired && maxWait > 0 {
 			res := g.WaitForMutationLease(ctx, actor.TaskID, h, actor.IntentID, maxWait, 300*time.Millisecond)
-			acquired, st = res.Acquired, LeaseStatus{HolderIntentID: res.HolderIntentID, AgeSeconds: res.WaitedSeconds, LastHeartbeatAgeSeconds: res.LastHeartbeatAgeSeconds, TTLSeconds: res.TTLSeconds}
+			acquired, st = res.Acquired, LeaseStatus{HolderIntentID: res.HolderIntentID, AgeSeconds: res.AgeSeconds, LastHeartbeatAgeSeconds: res.LastHeartbeatAgeSeconds, TTLSeconds: res.TTLSeconds}
 		}
 		if !acquired {
 			return fmt.Errorf(

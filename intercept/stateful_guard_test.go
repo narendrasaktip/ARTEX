@@ -490,6 +490,30 @@ func TestCheckStatefulToolWaitAcquiresAfterRelease(t *testing.T) {
 	}
 }
 
+// The block message must report the true hold age, not how long this call
+// waited: a 300s-old lease that burned a 1s wait is not "held 1s".
+func TestCheckStatefulToolWaitReportsHoldAgeNotWait(t *testing.T) {
+	t.Setenv(StatefulGuardEnv, "on")
+	now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	g := NewStatefulTargetGuard()
+	g.SetClock(func() time.Time { return now })
+	g.RecordBaseline("task-1", "target.lab.local")
+	if ok, _ := g.AcquireMutationLease("task-1", "target.lab.local", 77); !ok {
+		t.Fatal("setup lease failed")
+	}
+	now = now.Add(300 * time.Second)
+	g.Heartbeat("task-1", 77)
+	ctx := WithStatefulActor(WithStatefulGuard(context.Background(), g), "task-1", 88)
+	input := json.RawMessage(`{"command":"curl -X POST https://target.lab.local/api/v1/mutate -d '{}'"}`)
+	err := CheckStatefulToolWait(ctx, "Bash", input, "", "", time.Second)
+	if err == nil {
+		t.Fatal("expected the lease conflict")
+	}
+	if msg := err.Error(); !strings.Contains(msg, "held 300s") {
+		t.Fatalf("expected true hold age in %q", msg)
+	}
+}
+
 // With maxWait 0 the call stays non-blocking and still reports the conflict.
 func TestCheckStatefulToolWaitZeroDoesNotBlock(t *testing.T) {
 	t.Setenv(StatefulGuardEnv, "on")
