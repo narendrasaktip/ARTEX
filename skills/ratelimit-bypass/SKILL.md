@@ -54,8 +54,10 @@ When the key is the route, the session, or the account, change the key.
 When the key is genuinely the source IP and no header is trusted.
 
 ```bash
-# proxychains4 is in the worker image; point it at a proxy list
-proxychains4 -f /etc/proxychains4.conf curl -s https://target.tld/api/ping
+# proxychains4 is in the worker image and already points at the task's
+# egress gateway (PROXYCHAINS_CONF_FILE is set, config written at start).
+# Every request through it leaves from the rotating upstream pool.
+proxychains4 curl -s https://target.tld/api/ping
 
 # Tor: new circuit per request
 tor & sleep 5
@@ -81,7 +83,7 @@ Run the real attack through the working bypass: `hydra`/`ffuf` for the login, `f
 | curl | measure the limit, one hypothesis per request | always available |
 | ffuf | replay the attack with `-rate` and rotating headers | `-H "X-Forwarded-For: FUZZ"` |
 | hydra | login brute force through the bypass | `-t` threads, `-w` wait |
-| proxychains4 | proxy rotation | in the worker image, config at `/etc/proxychains4.conf` |
+| proxychains4 | proxy rotation | in the worker image, pre-pointed at the egress gateway |
 | tor | circuit rotation | apt package, SOCKS on 9050 |
 | cloudflared | egress from Cloudflare's edge | `tunnel --url` |
 | nomore403 | 403/401 path and header set | `-u URL` |

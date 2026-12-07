@@ -79,6 +79,10 @@ var toolAssetDomains = []string{
 	"data.iana.org", "www.sitedossier.com", "api.gleif.org", "rapiddns.io",
 	"web.archive.org", "crt.sh", "otx.alienvault.com", "urlscan.io",
 	"api.hackertarget.com", "dns.bufferover.run", "api.certspotter.com",
+	// Exit-IP echo services: the first thing a worker checks to prove the
+	// egress proxy is actually rotating. Denied, the check reads as a proxy
+	// failure and the worker abandons rotation.
+	"ipinfo.io", "api.ipify.org", "ifconfig.me", "icanhazip.com",
 }
 
 // taskSandboxRunInfo builds the per-task sandbox metadata (including scope

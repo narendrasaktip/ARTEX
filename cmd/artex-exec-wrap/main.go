@@ -16,6 +16,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -86,9 +87,42 @@ func run() int {
 	}
 }
 
+// proxychainsConfPath is where runInit materialises the proxychains config.
+// The worker rootfs is read-only, so the image's /etc/proxychains4.conf can
+// only ever be the stock tor stub; the real gateway is per-task and only known
+// at container start. /tmp is tmpfs rw, and PROXYCHAINS_CONF_FILE (set by the
+// runner) points proxychains here.
+const proxychainsConfPath = "/tmp/proxychains4.conf"
+
+// writeProxychainsConf renders a strict-chain config pointing at the task's
+// egress gateway, taken from ALL_PROXY. Without it `proxychains4` silently
+// dials 127.0.0.1:9050 (tor, not running) and every wrapped tool fails.
+func writeProxychainsConf() {
+	raw := strings.TrimSpace(os.Getenv("ALL_PROXY"))
+	if raw == "" {
+		return
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return
+	}
+	port := u.Port()
+	if port == "" {
+		port = "1080"
+	}
+	kind := "socks5"
+	if strings.HasPrefix(u.Scheme, "http") {
+		kind = "http"
+	}
+	conf := "strict_chain\nproxy_dns\ntcp_read_time_out 15000\ntcp_connect_time_out 8000\n\n[ProxyList]\n" +
+		kind + " " + u.Hostname() + " " + port + "\n"
+	_ = os.WriteFile(proxychainsConfPath, []byte(conf), 0o644)
+}
+
 // runInit runs as PID 1 inside the worker container, reaping any orphaned
 // children via Wait4(-1, WNOHANG) so zombies never accumulate or block Kill().
 func runInit() int {
+	writeProxychainsConf()
 	chldCh := make(chan os.Signal, 16)
 	termCh := make(chan os.Signal, 2)
 	signal.Notify(chldCh, syscall.SIGCHLD)

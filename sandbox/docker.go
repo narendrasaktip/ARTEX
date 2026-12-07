@@ -826,6 +826,9 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 				"HTTPS_PROXY=" + proxyURL,
 				"ALL_PROXY=" + socksURL,
 				"NO_PROXY=localhost,127.0.0.1",
+				// proxychains4 reads this; --init writes the file from
+				// ALL_PROXY at start (rootfs is read-only, /etc stub is tor).
+				"PROXYCHAINS_CONF_FILE=/tmp/proxychains4.conf",
 				"http_proxy=" + proxyURL,
 				"https_proxy=" + proxyURL,
 				"all_proxy=" + socksURL,
