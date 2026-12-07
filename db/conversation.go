@@ -214,6 +214,26 @@ func (d *DB) TouchConversation(id int64) error {
 	return err
 }
 
+// IdleConversationIDs returns the ids of threads untouched since cutoff, oldest
+// first, capped at limit. The scheduler uses it to reap sandbox containers of
+// abandoned chats.
+func (d *DB) IdleConversationIDs(cutoff time.Time, limit int) ([]int64, error) {
+	rows, err := d.Query(`SELECT id FROM conversations WHERE updated_at < $1 ORDER BY updated_at ASC LIMIT $2`, cutoff, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // DeleteConversation removes a thread; its activities cascade via FK. Its
 // target pins are not rows of the thread: they are revoked in the same
 // transaction and stay as history.

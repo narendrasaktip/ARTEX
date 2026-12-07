@@ -121,6 +121,12 @@ ensure_docker_engine(){
 # fails there is no previous image to fall back to. It only runs when free space
 # is already under the threshold, where the alternative is a build that dies
 # halfway anyway. postgres:16-alpine is kept, its container is running.
+#
+# `docker image prune -af` skips images a *running* container still references,
+# and every live task/conversation keeps a worker and a proxy up, so on a busy
+# box the image prune frees nothing and the build dies on the threshold. The
+# sandbox containers are disposable (the runner recreates one per task on its
+# next tool call), so they are removed first to release the image refs.
 ensure_build_space(){
   local root avail_kb need_kb=26214400
   root="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)" || root=/var/lib/docker
@@ -133,6 +139,10 @@ ensure_build_space(){
     docker builder prune -af >/dev/null 2>&1 || true
     # stopped task containers hold their writable layer until removed.
     docker container prune -f >/dev/null 2>&1 || true
+    # running sandbox containers pin the images the prune below must drop.
+    for id in $(docker ps -aq --filter name=artex-worker- --filter name=artex-egress-); do
+      docker rm -f "$id" >/dev/null 2>&1 || true
+    done
     # -a drops the previous artex*:local images; the build recreates them.
     docker image prune -af >/dev/null 2>&1 || true
     avail_kb="$(df -Pk "$root" 2>/dev/null | awk 'NR==2{print $4}')" || return 0

@@ -11,6 +11,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/sandbox"
 )
 
 // Scheduler drives P3 triggers: on each tick it fires due interval triggers and
@@ -34,6 +35,14 @@ const (
 	schedKeyLastTaskCreate = "last_taskcreate_id" // watermark: max task id fired for task create
 )
 
+// convSandboxIdle is how long a conversation may sit untouched before its
+// worker+proxy pair is torn down. A conversation keeps its sandbox for the whole
+// thread so follow-up turns reuse the same workspace, but nothing ever removed
+// it: every thread ever opened left a 2 GiB worker and a proxy running, and on a
+// 3 GiB host a dozen of them starve the box. The runner recreates the pair on the
+// next tool call, so reaping only costs a container start.
+const convSandboxIdle = 30 * time.Minute
+
 func newScheduler(s *Server) *Scheduler {
 	return &Scheduler{s: s, pg: s.m.pg, tick: 5 * time.Second}
 }
@@ -52,8 +61,39 @@ func (sc *Scheduler) Run(ctx context.Context) {
 			return
 		case <-t.C:
 			sc.s.reconcileConcurrency() // concurrency cap: start queued tasks as free slots appear
+			sc.reapIdleConvSandboxes()
 			sc.step()
 		}
+	}
+}
+
+// convReapBatch caps how many sandbox pairs one tick tears down, so a box that
+// accumulated dozens of abandoned threads drains over a few ticks instead of
+// stalling the tick on a burst of Docker deletes.
+const convReapBatch = 5
+
+// reapIdleConvSandboxes deletes the worker+proxy pair of conversations that have
+// been untouched for convSandboxIdle. Busy threads are skipped: their run holds
+// the sandbox and would only recreate it. The conversation row and its transcript
+// stay, so reopening the thread just costs a container start.
+func (sc *Scheduler) reapIdleConvSandboxes() {
+	if sc.s.sandboxClient == nil || sc.s.sandboxMode != sandbox.ModeRequired {
+		return
+	}
+	ids, err := sc.pg.IdleConversationIDs(time.Now().Add(-convSandboxIdle), convReapBatch)
+	if err != nil {
+		log.Printf("scheduler: list idle conversations: %v", err)
+		return
+	}
+	for _, id := range ids {
+		key := sc.s.convBusyKey(id)
+		sc.s.chatMu.Lock()
+		busy := sc.s.chatBusy[key]
+		sc.s.chatMu.Unlock()
+		if busy {
+			continue
+		}
+		sc.s.deleteConversationSandbox(id)
 	}
 }
 
