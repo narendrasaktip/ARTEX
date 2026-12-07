@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -39,6 +40,19 @@ func NewClient(baseURL, token string) *Client {
 // sets its own, longer deadline.
 const defaultCallTimeout = 60 * time.Second
 
+// execSlack is the extra budget over timeout_ms for container start and the
+// response read. A var so tests can shrink it.
+var execSlack = 30 * time.Second
+
+// wrapCallErr classifies a transport failure: a deadline is the command running
+// out of time, not the runner being down.
+func wrapCallErr(ctx context.Context, format string, err error) error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("%w: "+format, ErrTimeout, err)
+	}
+	return fmt.Errorf("%w: "+format, ErrRunnerUnavailable, err)
+}
+
 func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, out any) error {
 	if c == nil || c.baseURL == "" {
 		return fmt.Errorf("%w: runner URL is empty", ErrRunnerUnavailable)
@@ -72,14 +86,14 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, out a
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrRunnerUnavailable, err)
+		return wrapCallErr(ctx, "%v", err)
 	}
 	defer resp.Body.Close()
 
 	// Cap error/JSON reads to 4 MiB (ExecResponse carries <= 2 MiB of stdout+stderr + JSON overhead).
 	respRaw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return fmt.Errorf("%w: read response: %v", ErrRunnerUnavailable, err)
+		return wrapCallErr(ctx, "read response: %v", err)
 	}
 	if resp.StatusCode >= 400 {
 		msg := strings.TrimSpace(string(respRaw))
@@ -117,13 +131,20 @@ func (c *Client) Exec(ctx context.Context, taskID string, req ExecRequest) (Exec
 		return ExecResponse{}, err
 	}
 	// Mirror the runner's own budget (timeout_ms + 12s) plus slack for container
-	// start, so a wedged exec cannot pin the worker forever. Cancelling here
-	// propagates to the runner, which then removes the container.
+	// start, so a wedged exec cannot pin the worker forever.
+	//
+	// The caller's ctx is the run's wall-clock budget (harness MaxDuration), which
+	// is usually far shorter than timeout_ms. Deriving from it directly let a
+	// nearly-expired run kill a command that still had budget, and the runner then
+	// destroyed the worker and threw the output away. Detach instead: the exec is
+	// bounded by timeout_ms alone, and a panel-side deadline no longer tears the
+	// container down. ponytail: pause/delete no longer aborts an in-flight exec
+	// early; add a cancel watcher if that latency ever matters.
 	ms := req.TimeoutMS
 	if ms <= 0 {
 		ms = DefaultTimeoutMS
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(ms)*time.Millisecond+30*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(ms)*time.Millisecond+execSlack)
 	defer cancel()
 	var out ExecResponse
 	err := c.doJSON(ctx, http.MethodPost, "/v1/tasks/"+url.PathEscape(taskID)+"/exec", req, &out)

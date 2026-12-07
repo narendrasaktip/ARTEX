@@ -121,9 +121,9 @@ func ExecInSandbox(ctx context.Context, argv []string, workingDir string, timeou
 	}
 	resp, err := ex.Runner.Exec(ctx, info.TaskID, req)
 	// A cancelled ctx is not a runner fault: the panel already stopped the run
-	// (pause/delete) or the run hit its own deadline while a tool was in flight.
-	// Reporting it as unavailable would pause the whole task a second time.
-	if err != nil && ctx.Err() == nil && sandbox.IsUnavailable(err) && ex.OnUnavailable != nil {
+	// (pause/delete). A timeout is not one either: the command ran out of its own
+	// budget. Reporting either as unavailable would pause the whole task.
+	if err != nil && ctx.Err() == nil && !errors.Is(err, sandbox.ErrTimeout) && sandbox.IsUnavailable(err) && ex.OnUnavailable != nil {
 		ex.OnUnavailable(info.TaskID, err)
 	}
 	return resp, err
@@ -157,6 +157,9 @@ func (t *sandboxBashTool) Call(ctx context.Context, input json.RawMessage, tc *a
 	}
 	resp, err := ExecInSandbox(ctx, []string{"bash", "-c", in.Command}, workDir, in.TimeoutMS, env)
 	if err != nil {
+		if errors.Is(err, sandbox.ErrTimeout) {
+			return actool.Errorf(fmt.Sprintf("Error: sandbox command timed out (timeout_ms=%d): %v", in.TimeoutMS, err)), nil
+		}
 		return actool.Errorf(fmt.Sprintf("Error: sandbox execution failed (ARTEX_SANDBOX=required, no local fallback): %v", err)), nil
 	}
 	return formatSandboxExecResult(resp, tc), nil

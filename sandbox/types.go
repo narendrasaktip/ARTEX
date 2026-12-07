@@ -64,6 +64,9 @@ var (
 	ErrBadRequest        = errors.New("sandbox runner invalid request")
 	ErrNotFound          = errors.New("sandbox task not found")
 	ErrDockerUnavailable = errors.New("sandbox runner cannot reach docker")
+	// ErrTimeout is the command running out of time, not the runner being down.
+	// Deliberately not an IsUnavailable error: a timeout must not pause the task.
+	ErrTimeout = errors.New("sandbox exec timed out")
 )
 
 // ExecRequest is the request body for POST /v1/tasks/{id}/exec.
