@@ -180,6 +180,44 @@ func TestTargetOnlyGuardAppliesBuiltinDenyRules(t *testing.T) {
 	}
 }
 
+// A built-in ask rule reaches the planner / main agent as an approval, not a
+// block: the target-only guard routes it through HandleAsk like a worker does.
+// The interceptor has no store, so HandleAsk answers allow without blocking.
+func TestTargetOnlyGuardAsksOnBuiltinAskRule(t *testing.T) {
+	ic := intercept.New(nil)
+	ic.SetRulesForTest([]db.InterceptRule{{
+		ID: 1, Name: "[built-in] Recursive force delete rm -rf", Enabled: true, Priority: 100,
+		MatchTarget: "tool_input", MatchType: "regex", Action: "ask",
+		Pattern: `rm\s+-rf`, Message: "rm -rf needs approval",
+		TimeoutEnabled: true, TimeoutSeconds: 60, TimeoutAction: "deny",
+	}})
+	g := NewTargetOnly(ic)
+	if block, msg := pre(g, context.Background(), "Bash", `{"command":"rm -rf ./out"}`); block {
+		t.Fatalf("an ask rule blocked the target-only guard: %s", msg)
+	}
+	// An approved ask still meets the target gate: the call is not let through
+	// unpinned just because the approval already happened.
+	gate := &fakeGate{t: t}
+	g.gate = gate
+	if block, msg := pre(g, gateOn(context.Background(), "7", time.Minute), "Bash", `{"command":"rm -rf ./out"}`); block {
+		t.Fatalf("an approved ask was blocked by the gate: %s", msg)
+	}
+	if gate.checks != 1 {
+		t.Fatalf("gate checks=%d, want 1: an approved ask skipped the target gate", gate.checks)
+	}
+	g.gate = nil
+	// A deny still blocks outright.
+	ic.SetRulesForTest([]db.InterceptRule{{
+		ID: 2, Name: "[built-in] Disk formatting mkfs", Enabled: true, Priority: 100,
+		MatchTarget: "tool_input", MatchType: "regex", Action: "deny",
+		Pattern: `mkfs`, Message: "mkfs forbidden",
+	}})
+	if block, msg := pre(g, context.Background(), "Bash", `{"command":"mkfs.ext4 /dev/sdb1"}`); !block ||
+		!strings.Contains(msg, "mkfs forbidden") {
+		t.Fatalf("a deny rule did not block: block=%v msg=%q", block, msg)
+	}
+}
+
 // A deny rule with an oversized message reaches the model capped, with the
 // platform framing and the guidance intact.
 func TestDenyRuleReasonIsCapped(t *testing.T) {

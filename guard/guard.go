@@ -162,12 +162,25 @@ func (g *Guard) gateScope(ctx context.Context) (intercept.TargetScope, bool) {
 func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) hook.Result {
 	if g.targetOnly && g.interceptor != nil {
 		// The planner and the main agent run Bash too (#124, F11): the built-in
-		// deny rules apply to them, before the target gate. User rules and the
-		// judge stay with the full guard.
+		// rules apply to them, before the target gate. User rules and the judge
+		// stay with the full guard. A deny blocks outright; an ask goes to the
+		// approval page exactly as it does for a worker.
 		if dec, ok := g.interceptor.MatchBuiltin(ev.ToolName, ev.Input); ok {
 			ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
-			g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), dec, ev.ToolName, ev.Input, "denied")
-			return g.block(ev.ToolName, systemBlockMessage(dec.Message), cmd)
+			if dec.Action == "ask" {
+				if ctx.Err() != nil {
+					return g.block(ev.ToolName, systemBlockMessage("work cancelled; platform safety controls blocked execution"), cmd)
+				}
+				if !g.interceptor.HandleAsk(ctx, intercept.ConvIDFromContext(ctx), dec, ev.ToolName, ev.Input) {
+					return g.block(ev.ToolName, systemBlockMessage("manual approval not granted (user rejected or approval timed out)"), cmd)
+				}
+				// Fall through: an approved call still meets the target gate and the
+				// stateful lease. The rules block below is off for targetOnly, so the
+				// decision stays zero and neither is skipped.
+			} else {
+				g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), dec, ev.ToolName, ev.Input, "denied")
+				return g.block(ev.ToolName, systemBlockMessage(dec.Message), cmd)
+			}
 		}
 	}
 	scope, gated := g.gateScope(ctx)

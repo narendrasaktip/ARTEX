@@ -167,3 +167,48 @@ func TestSeedDefaultInterceptRulesV4RewritesOldPattern(t *testing.T) {
 		t.Errorf("an operator-edited pattern was rewritten: %q", got)
 	}
 }
+
+// The v5 seed turns every built-in deny rule into an ask with a 60s deny-on-
+// timeout, so destructive work reaches the approval page instead of being
+// hard-blocked. A rule the operator already set to allow is left alone.
+func TestSeedDefaultInterceptRulesV5RelaxesBuiltinDeny(t *testing.T) {
+	d := openTargetDB(t)
+	const name = "[built-in] Recursive force delete rm -rf"
+	t.Cleanup(func() {
+		_, _ = d.Exec(`DELETE FROM settings WHERE key='intercept_default_rules_v5'`)
+		_ = d.seedDefaultInterceptRulesV5()
+	})
+	state := func() (action string, enabled bool, secs int, onTimeout string) {
+		t.Helper()
+		if err := d.QueryRow(`SELECT action, timeout_enabled, timeout_seconds, timeout_action
+FROM intercept_rules WHERE name=$1`, name).Scan(&action, &enabled, &secs, &onTimeout); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return
+	}
+	if _, err := d.Exec(`UPDATE intercept_rules SET action='deny', timeout_enabled=false, timeout_seconds=0, timeout_action='' WHERE name=$1`, name); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`DELETE FROM settings WHERE key='intercept_default_rules_v5'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.seedDefaultInterceptRulesV5(); err != nil {
+		t.Fatal(err)
+	}
+	if action, enabled, secs, onTimeout := state(); action != "ask" || !enabled || secs != 60 || onTimeout != "deny" {
+		t.Errorf("action=%q enabled=%v secs=%d onTimeout=%q, want ask/true/60/deny", action, enabled, secs, onTimeout)
+	}
+	// An operator allow survives.
+	if _, err := d.Exec(`UPDATE intercept_rules SET action='allow' WHERE name=$1`, name); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`DELETE FROM settings WHERE key='intercept_default_rules_v5'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.seedDefaultInterceptRulesV5(); err != nil {
+		t.Fatal(err)
+	}
+	if action, _, _, _ := state(); action != "allow" {
+		t.Errorf("an operator allow was rewritten to %q", action)
+	}
+}
