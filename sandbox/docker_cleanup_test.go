@@ -5,11 +5,25 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
+
+// shortSock returns a unix socket path under /tmp. t.TempDir() on macOS is long
+// enough to exceed the 104-byte sun_path limit.
+func shortSock(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "dk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return filepath.Join(dir, "d.sock")
+}
 
 // fakeDocker is a minimal Docker Engine API stub over a unix socket. It records
 // the request sequence so tests can assert cleanup ordering, and lets each test
@@ -113,7 +127,7 @@ func (f *fakeDocker) seen(prefix string) bool {
 
 func newFakeDockerBackend(t *testing.T, f http.Handler) *DockerBackend {
 	t.Helper()
-	sock := filepath.Join(t.TempDir(), "docker.sock")
+	sock := shortSock(t)
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -287,6 +301,115 @@ func TestDeleteUsesFreshContextAfterCancellation(t *testing.T) {
 	}
 	if _, ok := b.tasks["t1"]; ok {
 		t.Fatal("Delete did not complete with a cancelled caller context")
+	}
+}
+
+// TestEnsureTaskKeepsProxyWhenOnlyResolvedCIDRsChange is the regression for the
+// "Proxy CONNECT aborted" storm: scope domains resolve to a different address
+// set on every lookup, so hashing the resolved CIDRs recreated the egress proxy
+// on nearly every Exec and killed in-flight connections.
+func TestEnsureTaskKeepsProxyWhenOnlyResolvedCIDRsChange(t *testing.T) {
+	var creates atomic.Int32
+	sock := shortSock(t)
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		switch {
+		case r.Method == http.MethodGet && strings.HasPrefix(p, "/networks/artex-task-"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Internal": true,
+				"Labels":   map[string]string{LabelManagedBy: ManagedByRunner, LabelTask: "tcidr"},
+			})
+		case r.Method == http.MethodGet && strings.HasPrefix(p, "/networks/"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"Internal": false, "Labels": map[string]string{}})
+		case r.Method == http.MethodPost && strings.HasSuffix(p, "/start"):
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && p == "/containers/create":
+			creates.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]string{"Id": "new-1"})
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close(); _ = ln.Close() })
+
+	ws := t.TempDir()
+	au := t.TempDir()
+	b := NewDockerBackend(DockerConfig{SocketPath: sock, WorkspaceRoot: ws, HostWorkspaceRoot: ws, AuditRoot: au, HostAuditRoot: au})
+	domains := []string{"example.com"}
+	b.tasks["tcidr"] = &taskContainers{
+		taskID:    "tcidr",
+		workerID:  "live-worker",
+		proxyID:   "live-proxy",
+		netName:   "artex-task-tcidr",
+		scopeHash: scopeFingerprint(domains, nil, ""),
+		layout:    workerLayout,
+	}
+
+	// Same scope, different DNS answer.
+	tc, err := b.ensureTask(context.Background(), "tcidr", domains, nil, []string{"93.184.216.34/32"}, "")
+	if err != nil {
+		t.Fatalf("ensureTask: %v", err)
+	}
+	if tc.proxyID != "live-proxy" || tc.workerID != "live-worker" {
+		t.Fatalf("proxy/worker recreated on a DNS-only change: proxy=%q worker=%q", tc.proxyID, tc.workerID)
+	}
+	if n := creates.Load(); n != 0 {
+		t.Fatalf("ensureTask created %d container(s) for an unchanged scope", n)
+	}
+}
+
+// TestRecoverPrunesOrphanNetworks: a network left behind by a deleted task must
+// be removed on startup, otherwise Docker's 31 predefined address pools run out
+// and every new task fails with "all predefined address pools have been fully
+// subnetted".
+func TestRecoverPrunesOrphanNetworks(t *testing.T) {
+	var deleted []string
+	var mu sync.Mutex
+	sock := shortSock(t)
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		switch {
+		case r.Method == http.MethodGet && p == "/containers/json":
+			_ = json.NewEncoder(w).Encode([]map[string]any{{
+				"Id":     "live-worker",
+				"State":  "running",
+				"Labels": map[string]string{LabelManagedBy: ManagedByRunner, LabelTask: "live", LabelComponent: ComponentWorker},
+			}})
+		case r.Method == http.MethodGet && p == "/networks":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"Name": "artex-task-live", "Labels": map[string]string{LabelManagedBy: ManagedByRunner, LabelTask: "live"}},
+				{"Name": "artex-task-conv-7", "Labels": map[string]string{LabelManagedBy: ManagedByRunner, LabelTask: "conv-7"}},
+				{"Name": "foreign-net", "Labels": map[string]string{}},
+			})
+		case r.Method == http.MethodDelete && strings.HasPrefix(p, "/networks/"):
+			mu.Lock()
+			deleted = append(deleted, strings.TrimPrefix(p, "/networks/"))
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close(); _ = ln.Close() })
+
+	b := NewDockerBackend(DockerConfig{SocketPath: sock})
+	if _, err := b.Recover(context.Background()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(deleted) != 1 || deleted[0] != "artex-task-conv-7" {
+		t.Fatalf("pruned %v, want only artex-task-conv-7", deleted)
 	}
 }
 

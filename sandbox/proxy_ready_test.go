@@ -16,7 +16,7 @@ import (
 // socket would skip the polling the tests are here to exercise.
 func readyBackend(t *testing.T, ip string) *DockerBackend {
 	t.Helper()
-	sock := filepath.Join(t.TempDir(), "docker.sock")
+	sock := shortSock(t)
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)

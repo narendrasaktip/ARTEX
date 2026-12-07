@@ -17,6 +17,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/sandbox"
 	"github.com/Autumn-27/artex/sidequestion"
 )
 
@@ -225,7 +226,24 @@ func (s *Server) pgDeleteConversation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.removeConversationSpill(c.ID)
+	s.deleteConversationSandbox(c.ID)
 	writeJSON(w, 200, map[string]any{"deleted": c.ID})
+}
+
+// deleteConversationSandbox tears down the conversation's runner resources
+// (worker, egress proxy, task network). Without it every deleted conversation
+// leaked a bridge network until Docker ran out of address pools and every new
+// conversation chat failed with "all predefined address pools have been fully
+// subnetted". Best-effort: the row is already gone, so a failure is only logged.
+func (s *Server) deleteConversationSandbox(id int64) {
+	if s.sandboxClient == nil || s.sandboxMode != sandbox.ModeRequired {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := s.sandboxClient.Delete(ctx, s.convBusyKey(id)); err != nil && !errors.Is(err, sandbox.ErrNotFound) {
+		log.Printf("[conv %d] delete sandbox resources: %v", id, err)
+	}
 }
 
 // removeConversationSpill removes the command-output spill directory of a deleted
@@ -299,6 +317,7 @@ func (s *Server) pgDeleteConversationsBatch(w http.ResponseWriter, r *http.Reque
 	for _, id := range deleted {
 		deletedSet[id] = struct{}{}
 		s.removeConversationSpill(id)
+		s.deleteConversationSandbox(id)
 	}
 	items := make([]conversationDeleteItem, 0, len(ids))
 	for _, id := range ids {

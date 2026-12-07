@@ -230,11 +230,13 @@ WHERE conversation_id=$1 AND status='active'`, strings.TrimPrefix(taskID, "conv-
 	// literal IP URL (httpx -u, curl, a planner note) is checked against CIDRs
 	// only and gets denied. Resolving here closes that gap at task start.
 	//
+	// Kept in a separate field: these addresses change between lookups, so the
+	// runner must not hash them into the scope fingerprint (that recreated the
+	// egress proxy on nearly every Exec).
+	//
 	// Done before the tool hosts are appended: resolveScopeCIDRs caps at 16
 	// lookups, and the real target must not be pushed out by pypi/github.
-	for _, d := range resolveScopeCIDRs(info.ScopeDomains) {
-		addCIDR(d)
-	}
+	info.ScopeResolvedCIDRs = resolveScopeCIDRs(info.ScopeDomains)
 	return info
 }
 

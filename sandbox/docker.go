@@ -187,7 +187,6 @@ func (b *DockerBackend) Recover(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	for _, c := range list {
 		if c.Labels[LabelManagedBy] != ManagedByRunner {
 			continue
@@ -209,7 +208,65 @@ func (b *DockerBackend) Recover(ctx context.Context) (int, error) {
 			tc.proxyID = c.ID
 		}
 	}
-	return len(b.tasks), nil
+	adopted := len(b.tasks)
+	b.mu.Unlock()
+
+	// Prune networks no adopted task owns. A conversation delete used to leave
+	// its network behind, and Docker only has 31 predefined /16-/20 pools: once
+	// they were gone every new task failed with "all predefined address pools
+	// have been fully subnetted". Recreating a pruned network is cheap.
+	b.pruneOrphanNetworks(ctx)
+	return adopted, nil
+}
+
+// pruneOrphanNetworks deletes runner-labelled task networks that no live task
+// owns. Best-effort: a failure is logged, never fatal to startup.
+func (b *DockerBackend) pruneOrphanNetworks(ctx context.Context) {
+	filters, _ := json.Marshal(map[string][]string{
+		"label": {LabelManagedBy + "=" + ManagedByRunner},
+	})
+	resp, err := b.dockerDo(ctx, http.MethodGet, "/networks?filters="+url.QueryEscape(string(filters)), nil)
+	if err != nil {
+		log.Printf("[runner] list networks for pruning: %v", err)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		log.Printf("[runner] list networks for pruning: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return
+	}
+	var nets []struct {
+		Name   string            `json:"Name"`
+		Labels map[string]string `json:"Labels"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&nets); err != nil {
+		log.Printf("[runner] decode networks for pruning: %v", err)
+		return
+	}
+	b.mu.Lock()
+	live := make(map[string]struct{}, len(b.tasks))
+	for tid := range b.tasks {
+		live[tid] = struct{}{}
+	}
+	b.mu.Unlock()
+	pruned := 0
+	for _, n := range nets {
+		if n.Labels[LabelManagedBy] != ManagedByRunner {
+			continue
+		}
+		if _, ok := live[n.Labels[LabelTask]]; ok {
+			continue
+		}
+		if err := b.removeNetwork(ctx, n.Name); err != nil {
+			log.Printf("[runner] prune orphan network %s: %v", n.Name, err)
+			continue
+		}
+		pruned++
+	}
+	if pruned > 0 {
+		log.Printf("[runner] pruned %d orphan task network(s)", pruned)
+	}
 }
 
 func (b *DockerBackend) ensureNetwork(ctx context.Context, name string, internal bool, taskID string) error {
@@ -568,6 +625,10 @@ func (b *DockerBackend) localAuditDir(taskID string) string {
 	return filepath.Join(b.cfg.AuditRoot, taskID)
 }
 
+// scopeFingerprint hashes only the stable scope inputs. DNS-derived CIDRs are
+// deliberately excluded: a CDN host answers with a different address set on
+// every lookup, so hashing them changed the fingerprint on nearly every Exec
+// and recreated the proxy mid-flight ("Proxy CONNECT aborted").
 func scopeFingerprint(domains, cidrs []string, upstreams string) string {
 	d := append([]string(nil), domains...)
 	c := append([]string(nil), cidrs...)
@@ -576,7 +637,9 @@ func scopeFingerprint(domains, cidrs []string, upstreams string) string {
 	return strings.Join(d, ",") + "|" + strings.Join(c, ",") + "|" + upstreams
 }
 
-func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDomains, scopeCIDRs []string, upstreams string) (*taskContainers, error) {
+// ensureTask takes the operator scope CIDRs (stable, hashed) separately from the
+// DNS-resolved ones (unstable, env only).
+func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDomains, scopeCIDRs, resolvedCIDRs []string, upstreams string) (*taskContainers, error) {
 	b.mu.Lock()
 	tc := b.tasks[taskID]
 	if tc == nil {
@@ -673,7 +736,7 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 		proxyEnv := []string{
 			"ARTEX_TASK_ID=" + taskID,
 			"ARTEX_SCOPE_DOMAINS=" + strings.Join(scopeDomains, ","),
-			"ARTEX_SCOPE_CIDRS=" + strings.Join(scopeCIDRs, ","),
+			"ARTEX_SCOPE_CIDRS=" + strings.Join(append(append([]string(nil), scopeCIDRs...), resolvedCIDRs...), ","),
 			fmt.Sprintf("ARTEX_PROXY_PORT=%d", DefaultProxyPort),
 			fmt.Sprintf("ARTEX_SOCKS_PORT=%d", DefaultSocksPort),
 			"ARTEX_EGRESS_LOG_PATH=/audit/egress.jsonl",
@@ -834,7 +897,7 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 // (zero shell interpolation, isolated process group, SIGTERM -> 5s -> SIGKILL on timeout).
 func (b *DockerBackend) Exec(ctx context.Context, taskID string, req ExecRequest) (ExecResponse, error) {
 	start := time.Now()
-	tc, err := b.ensureTask(ctx, taskID, req.ScopeDomains, req.ScopeCIDRs, req.EgressUpstreams)
+	tc, err := b.ensureTask(ctx, taskID, req.ScopeDomains, req.ScopeCIDRs, req.ScopeResolvedCIDRs, req.EgressUpstreams)
 	if err != nil {
 		return ExecResponse{}, err
 	}

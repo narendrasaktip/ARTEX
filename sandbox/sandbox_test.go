@@ -408,7 +408,7 @@ func TestDockerBackendRejectsUnsafeExistingNetwork(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			sock := filepath.Join(t.TempDir(), "docker.sock")
+			sock := shortSock(t)
 			ln, err := net.Listen("unix", sock)
 			if err != nil {
 				t.Fatal(err)
@@ -446,7 +446,7 @@ func TestDockerBackendRejectsUnsafeExistingNetwork(t *testing.T) {
 // on a cached dead worker container, ensureTask removes it and creates a fresh
 // worker container rather than returning the stale ID.
 func TestDockerBackendRecreatesDeadWorker(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "docker.sock")
+	sock := shortSock(t)
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -507,7 +507,7 @@ func TestDockerBackendRecreatesDeadWorker(t *testing.T) {
 		scopeHash: scopeFingerprint(nil, nil, ""),
 	}
 
-	tc, err := b.ensureTask(context.Background(), "tdead", nil, nil, "")
+	tc, err := b.ensureTask(context.Background(), "tdead", nil, nil, nil, "")
 	if err != nil {
 		t.Fatalf("ensureTask failed: %v", err)
 	}
@@ -527,7 +527,7 @@ func TestDockerBackendRecreatesDeadWorker(t *testing.T) {
 // runner (old mount layout) is replaced instead of reused: its /workspace would
 // point at a directory the new layout no longer uses.
 func TestDockerBackendRebuildsStaleLayout(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "docker.sock")
+	sock := shortSock(t)
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -574,7 +574,7 @@ func TestDockerBackendRebuildsStaleLayout(t *testing.T) {
 		layout:    workerLayout - 1,
 	}
 
-	tc, err := b.ensureTask(context.Background(), "tstale", nil, nil, "")
+	tc, err := b.ensureTask(context.Background(), "tstale", nil, nil, nil, "")
 	if err != nil {
 		t.Fatalf("ensureTask failed: %v", err)
 	}
@@ -587,7 +587,7 @@ func TestDockerBackendRebuildsStaleLayout(t *testing.T) {
 // skipped entirely; the layout check must still fire or the stale worker is
 // kept and every exec dies with "chdir to cwd (/workspace/<intent>)".
 func TestDockerBackendRebuildsRecoveredStaleLayout(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "docker.sock")
+	sock := shortSock(t)
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -631,7 +631,7 @@ func TestDockerBackendRebuildsRecoveredStaleLayout(t *testing.T) {
 		netName:  "artex-task-trec",
 	}
 
-	tc, err := b.ensureTask(context.Background(), "trec", nil, nil, "")
+	tc, err := b.ensureTask(context.Background(), "trec", nil, nil, nil, "")
 	if err != nil {
 		t.Fatalf("ensureTask failed: %v", err)
 	}

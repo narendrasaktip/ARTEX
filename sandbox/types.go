@@ -74,6 +74,10 @@ type ExecRequest struct {
 	Env          map[string]string `json:"env,omitempty"`
 	ScopeDomains []string          `json:"scope_domains,omitempty"`
 	ScopeCIDRs   []string          `json:"scope_cidrs,omitempty"`
+	// ScopeResolvedCIDRs are the scope domains' current addresses. They are
+	// appended to the proxy allowlist but kept out of the scope fingerprint,
+	// because DNS answers change between lookups.
+	ScopeResolvedCIDRs []string `json:"scope_resolved_cidrs,omitempty"`
 	// EgressUpstreams is the per-task upstream proxy list (comma separated).
 	// Non-empty overrides the runner's static ARTEX_EGRESS_UPSTREAMS.
 	EgressUpstreams string `json:"egress_upstreams,omitempty"`
