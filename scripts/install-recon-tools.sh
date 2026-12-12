@@ -52,9 +52,18 @@ AMASS_SHA256_ARM64="${AMASS_SHA256_ARM64:-02316f4e5703420cd86890c3c61f6d56ed1027
 SQLMAP_VERSION="${SQLMAP_VERSION:-1.9.9}"
 SQLMAP_COMMIT="${SQLMAP_COMMIT:-cceda39208b5aad478de2c3f731df4239d9881f6}"
 EXPLOITDB_COMMIT="${EXPLOITDB_COMMIT:-d9e2ce10c8060bea532282c8be968bb89f507b0f}"
-# apt.metasploit.com publishes amd64 only; the arm64 path skips the bundle.
-MSF_VERSION="${MSF_VERSION:-6.5.14~20261203055653.git.7.acedcfe~1rapid7-1}"
-MSF_SHA256_AMD64="${MSF_SHA256_AMD64:-e4ce9d20367b38ce600f670226b9653a760284b5824a5e7fc3d1e0444ad60199}"
+# apt.metasploit.com is a nightly timestamped pool: every asset name carries the
+# build stamp, and Rapid7 deletes the previous build, so a pinned .deb filename
+# starts returning 403 the day after it was read (that is what broke this build).
+# Pin the signing key and the signed Release instead. gpgv validates InRelease
+# against the pinned key, the Release's own SHA256 validates Packages, and
+# Packages names the live .deb and its digest. The chain stays anchored to
+# Rapid7's key rather than to a filename that expires overnight, and a rotated
+# key or a tampered mirror still fails the build.
+MSF_KEY_SHA256="${MSF_KEY_SHA256:-ce09102f5c92b46a2115feb69a6687d78b2daa618c8e33289de2b5a31d1f8695}"
+MSF_KEY_FINGERPRINT="${MSF_KEY_FINGERPRINT:-97B32012EA1176F053727A95C048F0B49DEEC457}"
+# The repo publishes arm64 .debs too; the worker only asserts msf on amd64
+# because that is the only architecture this project builds for deployment.
 # Exploitation-phase tooling: one tool per injection class the skills name.
 SSTIMAP_COMMIT="${SSTIMAP_COMMIT:-1c27fdb4a4cc7d55b66fc0e16937ee7de7047490}"
 COMMIX_COMMIT="${COMMIX_COMMIT:-cb1d4fa17dfd215d234f2256b1266c5f926849dc}"
@@ -104,8 +113,10 @@ MONKEY365_COMMIT="${MONKEY365_COMMIT:-1175c657b909b09541abbdc26efe14473fd9582f}"
 # build-essential + python3-dev: netexec depends on netifaces, which ships no
 # wheel for this interpreter, so pip compiles it. Builder stage only, so the
 # toolchain never reaches the runtime image.
+# gnupg: gpgv verifies the metasploit InRelease, so the msf fetch is anchored to a
+# signed Release instead of a filename that expires nightly.
 apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl git unzip dpkg zstd \
+      ca-certificates curl git unzip dpkg zstd gnupg \
       python3-venv pipx default-jre-headless \
       build-essential python3-dev \
       libicu72 libssl3 \
@@ -190,16 +201,43 @@ set -eux; \
 # The omnibus .deb carries its own ruby and gems under /opt/metasploit-framework,
 # so it needs no Depends and no system ruby. Extracted, not installed: dpkg -i
 # would run maintainer scripts against a rootfs the worker never writes to.
-# amd64 only — the Rapid7 repo has no arm64 dist.
+#
+# The .deb name embeds a nightly build stamp and the previous build is deleted, so
+# it is resolved at build time from the signed index rather than pinned here:
+#   1. fetch InRelease + the signing key, verify the signature with gpgv against a
+#      key that IS pinned (its digest and fingerprint are in the header above)
+#   2. read the .deb's SHA256 out of Release, which the verified InRelease covers
+#   3. read the live Filename + SHA256 out of Packages, which Release covers
+#   4. download, re-check that digest, extract
+# Every step is anchored to Rapid7's signing key. A rotated key fails at (1) with a
+# message naming the key, not at (3) with an opaque 403.
+#
+# amd64 only in this image: the repo now publishes arm64 .debs, but pulling a
+# second 400 MB bundle into the arm64 image is not a build the project deploys.
 if [ "${TARGETARCH:-amd64}" = amd64 ]; then
   set -eux; \
-    asset="metasploit-framework_${MSF_VERSION}_amd64.deb"; \
-    curl -fsSL "https://apt.metasploit.com/pool/main/m/metasploit-framework/$asset" -o "/tmp/$asset"; \
-    got="$(sha256sum "/tmp/$asset" | cut -d' ' -f1)"; \
-    if [ "$MSF_SHA256_AMD64" != "$got" ]; then echo "checksum mismatch for $asset: want $MSF_SHA256_AMD64 got $got" >&2; exit 1; fi; \
-    dpkg-deb -x "/tmp/$asset" /tmp/msf; \
+    curl -fsSL https://apt.metasploit.com/metasploit-framework.gpg.key -o /tmp/msf-signing.asc; \
+    printf '%s\n' "$MSF_KEY_SHA256  /tmp/msf-signing.asc" | sha256sum -c -; \
+    gpg --batch --yes --dearmor -o /tmp/msf.keyring /tmp/msf-signing.asc; \
+    curl -fsSL https://apt.metasploit.com/dists/buster/InRelease -o /tmp/msf-InRelease; \
+    gpgv --keyring /tmp/msf.keyring /tmp/msf-InRelease || { \
+      echo "metasploit InRelease failed signature verification against the pinned key (fingerprint expected $MSF_KEY_FINGERPRINT); the repo key was rotated — update MSF_KEY_SHA256 and MSF_KEY_FINGERPRINT" >&2; exit 1; }; \
+    sed -e '1,/^$/d' -e '/^-----BEGIN PGP SIGNATURE/,$d' /tmp/msf-InRelease > /tmp/msf-Release; \
+    want_packages="$(awk '/^SHA256:/{s=1;next} /^[A-Za-z]/{s=0} s && $3 == "main/binary-amd64/Packages" {print $1; exit}' /tmp/msf-Release)"; \
+    [ -n "$want_packages" ] || { echo "metasploit Release does not list main/binary-amd64/Packages" >&2; exit 1; }; \
+    curl -fsSL https://apt.metasploit.com/dists/buster/main/binary-amd64/Packages -o /tmp/msf-Packages; \
+    got_packages="$(sha256sum /tmp/msf-Packages | cut -d' ' -f1)"; \
+    if [ "$want_packages" != "$got_packages" ]; then echo "metasploit Packages digest mismatch: Release says $want_packages, got $got_packages" >&2; exit 1; fi; \
+    asset="$(awk -F': ' '/^Filename:/{print $2; exit}' /tmp/msf-Packages)"; \
+    want_deb="$(awk -F': ' '/^SHA256:/{print $2; exit}' /tmp/msf-Packages)"; \
+    [ -n "$asset" ] && [ -n "$want_deb" ] || { echo "metasploit Packages is missing Filename or SHA256" >&2; exit 1; }; \
+    case "$asset" in *..*) echo "refusing traversal in Package Filename: $asset" >&2; exit 1 ;; esac; \
+    curl -fsSL "https://apt.metasploit.com/$asset" -o /tmp/msf.deb; \
+    got_deb="$(sha256sum /tmp/msf.deb | cut -d' ' -f1)"; \
+    if [ "$want_deb" != "$got_deb" ]; then echo "checksum mismatch for $asset: Packages says $want_deb got $got_deb" >&2; exit 1; fi; \
+    dpkg-deb -x /tmp/msf.deb /tmp/msf; \
     mv /tmp/msf/opt/metasploit-framework /opt/metasploit-framework; \
-    rm -rf "/tmp/$asset" /tmp/msf; \
+    rm -rf /tmp/msf.deb /tmp/msf /tmp/msf-*; \
     for b in msfconsole msfvenom; do \
     [ -x "/opt/metasploit-framework/bin/$b" ] || { echo "$b missing" >&2; exit 1; }; done
 else
