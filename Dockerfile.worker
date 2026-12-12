@@ -49,7 +49,7 @@ RUN pip install --no-cache-dir --break-system-packages \
       arjun==2.2.7 \
       curl_cffi==0.7.4 \
       pycryptodome==3.21.0 \
-      cryptography==44.0.0 \
+      cryptography==46.0.3 \
       qrcode==8.0
 # h2: httpx drops HTTP/2 without it, and every request-smuggling and desync
 # probe needs a real h2 client. pycryptodome + cryptography: webhook and
@@ -57,6 +57,11 @@ RUN pip install --no-cache-dir --break-system-packages \
 # cryptography behind a try/except, so it silently lost the S256 path without
 # it. qrcode: decoding a QRIS payload back to its merchant fields.
 # Keep this list in sync with the import checks in the RUN block below.
+# cryptography is pinned at 46.0.3, not a floating 44, because dirsearch 0.5.0
+# hard-pins pyopenssl==26.1.0 and pyopenssl 26.1.0 requires cryptography<48,>=46:
+# 44.0.0 makes the whole resolve ResolutionImpossible. Raise both this and the
+# panel pin in Dockerfile together, and stay inside what the pinned pyopenssl
+# allows (<47 for 26.0.0, <48 for 26.1.0).
 # curl_cffi is curl-impersonate under a python API: it emits a real browser's TLS
 # ClientHello and HTTP/2 settings, which is what Cloudflare scores before it reads a
 # single header. waf-bypass/scripts/cfprobe.py needs it; python's ssl module cannot

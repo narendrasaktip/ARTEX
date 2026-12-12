@@ -97,22 +97,29 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 # Python packages needed by agent-generated scripts
 RUN pip install --no-cache-dir --break-system-packages \
-      requests==2.32.3 \
-      beautifulsoup4==4.12.3 \
+      requests==2.33.1 \
+      beautifulsoup4==4.14.3 \
       lxml==5.3.0 \
       urllib3==2.2.3 \
       pyyaml==6.0.2 \
-      jinja2==3.1.4 \
+      jinja2==3.1.6 \
       colorama==0.4.6 \
       tqdm==4.67.1 \
       httpx==0.28.1 \
       h2==4.1.0 \
       pycryptodome==3.21.0 \
-      cryptography==44.0.0 \
+      cryptography==46.0.3 \
       qrcode==8.0
 # httpx/h2: HTTP/2 client for smuggling and desync probes. pycryptodome +
 # cryptography: webhook signature forgery and JWT work. qrcode: QRIS payload
 # decoding. The worker image inherits this block and adds only its own extras.
+#
+# requests, jinja2 and cryptography are held at exactly the versions dirsearch
+# 0.5.0 hard-pins in Dockerfile.worker. That block runs a second pip pass over
+# this image, so anything dirsearch pins would otherwise be silently upgraded
+# after this one — a different requests in the worker than in the panel, which is
+# how a bug reproduces in one and not the other. cryptography cannot stay at 44:
+# pyopenssl 26.1.0 (dirsearch's pin) requires <48,>=46.
 # Node 22 from the official nodejs.org tarball: bookworm's apt nodejs is 18,
 # Playwright requires >=20, and 20 is end-of-life. 22 matches the CI and release
 # workflows. Verified against a digest pinned here rather than against the fetched
