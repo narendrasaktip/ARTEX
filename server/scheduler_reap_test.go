@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -9,10 +10,13 @@ import (
 	"github.com/Autumn-27/artex/sandbox"
 )
 
-// reapClient records Delete calls; every other runner call is a no-op.
+// reapClient records Delete calls; every other runner call is a no-op. A task id
+// listed in missing answers DELETE with ErrNotFound, standing in for a runner
+// that holds no resources for that conversation.
 type reapClient struct {
 	mu      sync.Mutex
 	deleted []string
+	missing map[string]bool
 }
 
 func (c *reapClient) Health(context.Context) (sandbox.HealthResponse, error) {
@@ -27,7 +31,11 @@ func (c *reapClient) Kill(context.Context, string) (sandbox.KillResponse, error)
 func (c *reapClient) Delete(_ context.Context, taskID string) (sandbox.DeleteResponse, error) {
 	c.mu.Lock()
 	c.deleted = append(c.deleted, taskID)
+	missing := c.missing[taskID]
 	c.mu.Unlock()
+	if missing {
+		return sandbox.DeleteResponse{}, fmt.Errorf("%w: %s", sandbox.ErrNotFound, taskID)
+	}
 	return sandbox.DeleteResponse{}, nil
 }
 
@@ -121,5 +129,64 @@ func TestIdleConversationIDsOrderAndLimit(t *testing.T) {
 	}
 	if got[0] != ids[0] || got[1] != ids[1] {
 		t.Fatalf("want oldest first %v, got %v", ids[:2], got)
+	}
+}
+
+// TestReapSkipsConversationsWithNoSandbox is the regression for the address-pool
+// leak: the batch cap used to take the five oldest idle rows every tick, and when
+// those five held no runner resources (DELETE -> 404) the loop made no progress,
+// so no conversation behind them was ever reaped and the task networks piled up
+// until Docker ran out of pools.
+func TestReapSkipsConversationsWithNoSandbox(t *testing.T) {
+	s, _ := newRetestServer(t)
+	pg := s.m.pg
+
+	var ids []int64
+	for i := 0; i < 8; i++ {
+		c, err := pg.CreateConversation("auto", "reap starvation", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, c.ID)
+	}
+	t.Cleanup(func() {
+		s.chatMu.Lock()
+		clear(s.chatBusy)
+		s.chatMu.Unlock()
+		for _, id := range ids {
+			_, _ = pg.Exec(`DELETE FROM conversations WHERE id=$1`, id)
+		}
+	})
+	// Oldest-first: the first five are the ones the old batch cap always picked.
+	for i, id := range ids {
+		age := 100 - i
+		if _, err := pg.Exec(`UPDATE conversations SET updated_at = now() - make_interval(years => $2) WHERE id=$1`, id, age); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cl := &reapClient{missing: map[string]bool{}}
+	for _, id := range ids[:5] {
+		cl.missing[s.convBusyKey(id)] = true // runner holds nothing for these
+	}
+	s.sandboxClient = cl
+	s.sandboxMode = sandbox.ModeRequired
+
+	sc := newScheduler(s)
+	sc.reapIdleConvSandboxes()
+	// One tick must reach past the five empty rows and tear down a real sandbox.
+	if len(cl.deleted) == 0 {
+		t.Fatal("reaper made no progress past conversations that hold no sandbox")
+	}
+	for _, id := range ids[:5] {
+		if cl.has(s.convBusyKey(id)) {
+			t.Fatalf("conversation %d has no sandbox and must not be counted as reaped", id)
+		}
+	}
+	// A second tick continues the walk instead of re-examining the same five.
+	before := len(cl.deleted)
+	sc.reapIdleConvSandboxes()
+	if len(cl.deleted) <= before {
+		t.Fatal("reaper stalled: the second tick re-examined the same rows")
 	}
 }

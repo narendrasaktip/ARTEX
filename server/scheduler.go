@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"strconv"
@@ -25,6 +26,9 @@ type Scheduler struct {
 	s    *Server
 	pg   *db.DB
 	tick time.Duration
+	// gone records conversations whose runner resources are already absent, so
+	// the idle scan advances past them instead of retrying the same rows forever.
+	gone map[int64]time.Time
 }
 
 const (
@@ -44,7 +48,7 @@ const (
 const convSandboxIdle = 30 * time.Minute
 
 func newScheduler(s *Server) *Scheduler {
-	return &Scheduler{s: s, pg: s.m.pg, tick: 5 * time.Second}
+	return &Scheduler{s: s, pg: s.m.pg, tick: 5 * time.Second, gone: map[int64]time.Time{}}
 }
 
 // Run loops until ctx is done, ticking the scheduler. Started once from server New.
@@ -72,6 +76,19 @@ func (sc *Scheduler) Run(ctx context.Context) {
 // stalling the tick on a burst of Docker deletes.
 const convReapBatch = 5
 
+// convReapScan is how many idle conversations one tick inspects. convReapBatch
+// still bounds how many are torn down; the wider scan lets the reaper walk past
+// conversations that hold no runner resources instead of re-examining the same
+// oldest five forever. Without it a conversation whose sandbox is already gone
+// pins the ORDER BY updated_at window, so nothing behind it is ever reaped —
+// which is how 27 task networks leaked Docker's 31 address pools.
+const convReapScan = 50
+
+// convGoneTTL bounds how long a conversation is remembered as holding no runner
+// resources. The runner recreates the sandbox on the next tool call, so the
+// entry must expire or a conversation that goes active again is never reaped.
+const convGoneTTL = time.Hour
+
 // reapIdleConvSandboxes deletes the worker+proxy pair of conversations that have
 // been untouched for convSandboxIdle. Busy threads are skipped: their run holds
 // the sandbox and would only recreate it. The conversation row and its transcript
@@ -80,12 +97,20 @@ func (sc *Scheduler) reapIdleConvSandboxes() {
 	if sc.s.sandboxClient == nil || sc.s.sandboxMode != sandbox.ModeRequired {
 		return
 	}
-	ids, err := sc.pg.IdleConversationIDs(time.Now().Add(-convSandboxIdle), convReapBatch)
+	ids, err := sc.pg.IdleConversationIDs(time.Now().Add(-convSandboxIdle), convReapScan)
 	if err != nil {
 		log.Printf("scheduler: list idle conversations: %v", err)
 		return
 	}
+	now := time.Now()
+	reaped := 0
 	for _, id := range ids {
+		if reaped >= convReapBatch {
+			return
+		}
+		if at, ok := sc.gone[id]; ok && now.Sub(at) < convGoneTTL {
+			continue
+		}
 		key := sc.s.convBusyKey(id)
 		sc.s.chatMu.Lock()
 		busy := sc.s.chatBusy[key]
@@ -93,7 +118,16 @@ func (sc *Scheduler) reapIdleConvSandboxes() {
 		if busy {
 			continue
 		}
-		sc.s.deleteConversationSandbox(id)
+		switch err := sc.s.deleteConversationSandbox(id); {
+		case errors.Is(err, sandbox.ErrNotFound):
+			// Nothing to reclaim. Remember it so the scan reaches the rows behind it.
+			sc.gone[id] = now
+		case err != nil:
+			log.Printf("scheduler: reap conversation %d sandbox: %v", id, err)
+		default:
+			delete(sc.gone, id)
+			reaped++
+		}
 	}
 }
 

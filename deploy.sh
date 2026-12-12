@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deploy ARTEX on Ubuntu 22.04/24.04. Public HTTP is insecure.
-# Usage: ./deploy.sh --domain artex.example.com [--email admin@example.com] [--repo https://github.com/BaaRai/ARTEX.git]
+# Usage: ./deploy.sh --domain artex.example.com [--email admin@example.com] [--repo https://github.com/narendrasaktip/ARTEX.git]
 set -Eeuo pipefail
 
 APP_DIR=${APP_DIR:-/opt/artex}
@@ -220,27 +220,12 @@ for image in artex:local artex-runner:local artex-worker:local artex-egress-prox
   docker image inspect "$image" >/dev/null 2>&1 || { echo "Image $image missing after build." >&2; exit 1; }
 done
 # Fail here rather than in a live task: the worker prompt names these tools and
-# the skills wordlists, so a silent build regression must stop the deploy.
-docker run --rm --entrypoint sh artex-worker:local -c '
-  for b in curl nmap nuclei httpx subfinder katana ffuf dalfox sqlmap whatweb wapiti fierce wafw00f hydra john socat masscan dirb proxychains4 sshpass gobuster wfuzz sslscan testssl dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun python3 jq node npm playwright searchsploit hashcat xxd binwalk checksec apktool mitmproxy java ruby gcc make pipx unzip interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection nomore403 crlfuzz cloudflared byp4xx whatwaf tor; do
-    command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }
-  done
-  # metasploit and kerbrute ship amd64 only; HOME must be writable for msf config.
-  if [ "$(dpkg --print-architecture)" = amd64 ]; then
-    for b in msfconsole msfvenom kerbrute; do
-      command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }
-    done
-    # HOME=/tmp is root-owned in the image and the container runs as 10001, so
-    # msfconsole cannot write /tmp/.msf4. /home/exec is the runtime HOME and is
-    # chowned to 10001.
-    HOME=/home/exec msfconsole --version >/dev/null
-  fi
-  node -e "require(\"puppeteer-core\")"
-  python3 -c "import aiohttp"
-  test -s /usr/share/wordlists/rockyou.txt
-  jadx --version >/dev/null
-  java -jar /opt/ysoserial/ysoserial-all.jar 2>&1 | grep -q ysoserial
-  test -f /app/skills/api-recon/wordlists/api.txt' >/dev/null
+# the skills wordlists, so a silent build regression must stop the deploy. The
+# check lives in scripts/worker_healthcheck.sh so install.sh, update.sh and this
+# script run one list that cannot drift apart.
+docker run --rm -v "$PWD/scripts/worker_healthcheck.sh:/worker_healthcheck.sh:ro" \
+  --entrypoint sh artex-worker:local /worker_healthcheck.sh \
+  || { echo 'the worker image failed its post-build healthcheck' >&2; exit 1; }
 # A fork migration once occupied version 0024, which upstream later shipped as
 # its own 0024. The server refuses to start when an applied version's file name
 # changed, so forget that range and let the (idempotent) files reapply.

@@ -413,6 +413,9 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedTargetGateExemptions(); err != nil {
 		return fmt.Errorf("seed target-gate exemptions: %w", err)
 	}
+	if err := d.seedTargetGateExemptionsV2(); err != nil {
+		return fmt.Errorf("seed target-gate exemptions v2: %w", err)
+	}
 	return nil
 }
 
@@ -481,6 +484,19 @@ var builtinSkillVisibility = map[string][]string{
 	"business-logic":     {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
 	"http-smuggling":     {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
 	"subdomain-takeover": {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
+	// payment and identity lifecycle: the worker forges the callback, the
+	// exploit agent needs a session to reach the invoice, the pentest agent
+	// plans the class, retester replays the forgery, triage judges whether the
+	// balance actually moved, planner plans it, mainagent names it.
+	"payment-gateway":        {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
+	"auth-account-lifecycle": {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
+	"csrf":                   {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner", "mainagent"},
+	// exposed config and secrets: a direct fetch, not an inclusion sink. The worker
+	// runs the sweep, the exploit agent chains the leaked APP_KEY or gateway server
+	// key, retester re-confirms the file is still served, triage judges whether the
+	// value is real or the framework's committed example, reporter writes the
+	// hardening, planner plans the sweep.
+	"exposed-config": {"pentest", "worker", "exploit", "retester", "triage", "reporter", "planner"},
 	// source / binary analysis: the worker is the one that runs the tools, the
 	// pentest agent needs them for the same reason, the exploit agent reads the
 	// sink before it writes a payload, retester re-reads it, triage judges

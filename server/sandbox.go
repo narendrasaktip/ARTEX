@@ -76,6 +76,14 @@ var toolAssetDomains = []string{
 	"pypi.org", "files.pythonhosted.org", "github.com", "raw.githubusercontent.com",
 	"objects.githubusercontent.com", "codeload.github.com", "api.github.com",
 	"proxy.golang.org", "sum.golang.org", "storage.googleapis.com",
+	// registry.npmjs.org is the npm/npx registry. Without it `npm install` and
+	// `npx` fail at the proxy with a bare "network error" that reads as a broken
+	// egress path rather than a missing allowlist entry.
+	"registry.npmjs.org", "nodejs.org",
+	// Debian mirrors: apt-get cannot install at runtime (read-only /usr), but
+	// `apt-get download` + `dpkg -x` into /workspace does, and is the documented
+	// fallback for a missing library.
+	"deb.debian.org", "security.debian.org",
 	"data.iana.org", "www.sitedossier.com", "api.gleif.org", "rapiddns.io",
 	"web.archive.org", "crt.sh", "otx.alienvault.com", "urlscan.io",
 	"api.hackertarget.com", "dns.bufferover.run", "api.certspotter.com",

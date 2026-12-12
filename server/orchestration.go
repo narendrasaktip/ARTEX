@@ -200,6 +200,13 @@ func (s *Server) buildDomainReg() map[string]actool.CoreTool {
 		reg = make(map[string]actool.CoreTool)
 	}
 	ts := agent.NewToolSet(nil, "")
+	// The prototypes below are what delegateOrLocal falls back to when a chat
+	// agent calls a tool with no task_id. Without the store every asset/company
+	// tool on that path answered "AssetStore is not initialized" — 76 dead calls
+	// in one day of logs from the pentest/exploit chat lanes.
+	if as := s.m.Assets(); as != nil {
+		ts.SetAssetStore(as, as.Companies())
+	}
 	for _, d := range []struct {
 		key  string
 		pick func(*agent.ToolSet) actool.CoreTool
@@ -964,10 +971,11 @@ func (s *Server) reseedAutoPrompt() {
 }
 
 // reseedPentestPrompt refreshes the solo pentest prompt to [the current code
-// default] — the default body gained a kill-chain phase block naming the
-// per-class skills. settings flag guard → done only once. Fresh DBs need nothing.
+// default] — v2 adds the writable-tree install ladder (the sandbox rootfs is
+// read-only, so a plain pip/npm/apt install fails EROFS). settings flag guard →
+// done only once. Fresh DBs need nothing (they seed the current default).
 func (s *Server) reseedPentestPrompt() {
-	const flag = "pentest_prompt_killchain_v1"
+	const flag = "pentest_prompt_killchain_v2"
 	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
 		return
 	}
@@ -1027,7 +1035,7 @@ func (s *Server) reseedPlannerPrompt() {
 // SeedPromptIfEmpty is first-insert-only; versions already in old DBs never got it, so version management [appends a new version] and switches to it; old versions stay in history and can be recovered.
 // settings flag guard → done only once. Fresh DBs need nothing. Structurally identical to reseedGoalsPrompt.
 func (s *Server) reseedWorkerPrompt() {
-	const flag = "worker_prompt_compact_v5"
+	const flag = "worker_prompt_compact_v6"
 	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
 		return
 	}

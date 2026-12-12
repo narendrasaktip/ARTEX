@@ -44,13 +44,29 @@ RUN set -eux; \
 RUN pip install --no-cache-dir --break-system-packages \
       aiohttp==3.11.11 \
       httpx==0.28.1 \
+      h2==4.1.0 \
       dirsearch==0.5.0 \
-      arjun==2.2.7
+      arjun==2.2.7 \
+      curl_cffi==0.7.4 \
+      pycryptodome==3.21.0 \
+      cryptography==44.0.0 \
+      qrcode==8.0
+# h2: httpx drops HTTP/2 without it, and every request-smuggling and desync
+# probe needs a real h2 client. pycryptodome + cryptography: webhook and
+# signature forgery (payment-gateway, jwt-oauth) — pgsig.py imports
+# cryptography behind a try/except, so it silently lost the S256 path without
+# it. qrcode: decoding a QRIS payload back to its merchant fields.
+# Keep this list in sync with the import checks in the RUN block below.
+# curl_cffi is curl-impersonate under a python API: it emits a real browser's TLS
+# ClientHello and HTTP/2 settings, which is what Cloudflare scores before it reads a
+# single header. waf-bypass/scripts/cfprobe.py needs it; python's ssl module cannot
+# produce a browser JA3 at all.
 
-# api-recon/scripts/runtime_harvest.js requires puppeteer-core (pinned in that
-# skill's package.json); the panel only ships playwright. NODE_PATH is what makes
-# a global require resolve. No bundled Chromium: the script passes executablePath
-# explicitly and the playwright chromium is already in the image.
+# api-recon/scripts/runtime_harvest.js and waf-bypass/scripts/harvest_clearance.js
+# require puppeteer-core (pinned in that skill's package.json); the panel only ships
+# playwright. NODE_PATH is what makes a global require resolve. No bundled Chromium:
+# the scripts pass executablePath explicitly (/usr/local/bin/chromium is the symlink
+# the panel build makes to the playwright chromium) and that browser is inherited.
 ARG PUPPETEER_CORE_VERSION=23.11.1
 ENV NODE_PATH=/usr/local/lib/node_modules \
     PUPPETEER_SKIP_DOWNLOAD=true
@@ -87,7 +103,11 @@ RUN set -eux; \
       command -v kerbrute >/dev/null; \
     fi; \
     python3 -c "import aiohttp"; \
+    python3 -c "import curl_cffi"; \
+    python3 -c "import h2, Crypto, cryptography, qrcode"; \
     node -e "require('puppeteer-core')"; \
+    test -x /usr/local/bin/chromium; \
+    node --check /app/skills/waf-bypass/scripts/harvest_clearance.js; \
     test -x /opt/donpapi/bin/donpapi; \
     test -f /app/skills/api-recon/wordlists/api.txt; \
     test -s /usr/share/wordlists/rockyou.txt; \

@@ -977,20 +977,14 @@ func TestTargetPinRefusesEmptyAddressList(t *testing.T) {
 // entry they removed. Every change is appended to the log with its previous value.
 func TestTargetGateExemptionSeedAndLog(t *testing.T) {
 	d := openTargetDB(t)
-	seeded := []TargetExemption{
-		{Host: "pypi.org", Port: 443, Note: "[built-in] Python package index"},
-		{Host: "files.pythonhosted.org", Port: 443, Note: "[built-in] Python package files"},
-		{Host: "registry.npmjs.org", Port: 443, Note: "[built-in] npm registry"},
-		{Host: "deb.debian.org", Port: 80, Note: "[built-in] Debian packages"},
-		{Host: "deb.debian.org", Port: 443, Note: "[built-in] Debian packages"},
-	}
+	seeded := packageSourceExemptions()
 	// Start from the state of a new database, and put the list back afterwards.
 	original, _, err := d.TargetExemptions()
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.ReplaceTargetExemptions(original, "test", "restore") })
-	if _, err := d.Exec(`DELETE FROM settings WHERE key IN ($1, 'target_gate_exempt_seed_v1')`, SettingTargetExemptHosts); err != nil {
+	if _, err := d.Exec(`DELETE FROM settings WHERE key IN ($1, 'target_gate_exempt_seed_v1', 'target_gate_exempt_seed_v2')`, SettingTargetExemptHosts); err != nil {
 		t.Fatal(err)
 	}
 	if list, raw, err := d.TargetExemptions(); err != nil || list != nil || raw != "" {
@@ -1052,6 +1046,74 @@ func TestTargetGateExemptionSeedAndLog(t *testing.T) {
 	// The log is append-only: a change never rewrites an earlier row.
 	if again, err := d.ListTargetExemptionLog(1000); err != nil || len(again) != len(changes) || again[1].ID != first.ID || string(again[1].After) != string(first.After) {
 		t.Fatalf("log changed between two reads: %+v, %v", again, err)
+	}
+}
+
+// The v2 top-up adds the package sources v1 missed (git clone, go install,
+// Debian security) to a list a database already seeded with v1, and leaves an
+// entry the operator wrote or removed alone.
+func TestTargetGateExemptionSeedV2TopUp(t *testing.T) {
+	d := openTargetDB(t)
+	original, _, err := d.TargetExemptions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.ReplaceTargetExemptions(original, "test", "restore") })
+
+	// The state of a database that ran v1: five entries, no v2 flag.
+	v1 := []TargetExemption{
+		{Host: "pypi.org", Port: 443, Note: "[built-in] Python package index"},
+		{Host: "files.pythonhosted.org", Port: 443, Note: "[built-in] Python package files"},
+		{Host: "registry.npmjs.org", Port: 443, Note: "[built-in] npm registry"},
+		{Host: "deb.debian.org", Port: 80, Note: "[built-in] Debian packages"},
+		{Host: "deb.debian.org", Port: 443, Note: "[built-in] Debian packages"},
+		{Host: "mirror.example.org", Port: 443, Note: "operator's own mirror"},
+	}
+	if err := d.ReplaceTargetExemptions(v1, "alice", "digest-v1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`DELETE FROM settings WHERE key = 'target_gate_exempt_seed_v2'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.seedTargetGateExemptionsV2(); err != nil {
+		t.Fatal(err)
+	}
+	list, _, err := d.TargetExemptions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every host a runtime install reaches is present exactly once.
+	have := map[string]TargetExemption{}
+	for _, e := range list {
+		key := TargetKey(e.Host, e.Port)
+		if _, dup := have[key]; dup {
+			t.Fatalf("%s is in the list twice", key)
+		}
+		have[key] = e
+	}
+	for _, want := range []string{"github.com:443", "codeload.github.com:443",
+		"objects.githubusercontent.com:443", "proxy.golang.org:443",
+		"sum.golang.org:443", "security.debian.org:443", "security.debian.org:80",
+		"nodejs.org:443", "pypi.org:443", "registry.npmjs.org:443"} {
+		if _, ok := have[want]; !ok {
+			t.Errorf("v2 did not add %s: an install from it still asks for approval", want)
+		}
+	}
+	// The operator's own entry keeps its note, and is not reordered away.
+	if got := have["mirror.example.org:443"].Note; got != "operator's own mirror" {
+		t.Errorf("operator note = %q, want it untouched", got)
+	}
+	// A second run adds nothing and logs nothing.
+	before, err := d.ListTargetExemptionLog(1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.seedTargetGateExemptionsV2(); err != nil {
+		t.Fatal(err)
+	}
+	after, err := d.ListTargetExemptionLog(1000)
+	if err != nil || len(after) != len(before) {
+		t.Fatalf("a second v2 seed wrote %d log rows, want 0 (err=%v)", len(after)-len(before), err)
 	}
 }
 

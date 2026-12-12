@@ -1,7 +1,9 @@
 package db
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -528,6 +530,27 @@ FROM target_gate_exemption_log ORDER BY id DESC LIMIT $1`, limit)
 	return out, rows.Err()
 }
 
+// packageSourceExemptions are the hosts a runtime install reaches: every
+// registry the worker image can install from, at the port it is reached on.
+// Both the seed and the v2 top-up read this list, so the two cannot drift.
+func packageSourceExemptions() []TargetExemption {
+	return []TargetExemption{
+		{Host: "pypi.org", Port: 443, Note: "[built-in] Python package index"},
+		{Host: "files.pythonhosted.org", Port: 443, Note: "[built-in] Python package files"},
+		{Host: "registry.npmjs.org", Port: 443, Note: "[built-in] npm registry"},
+		{Host: "nodejs.org", Port: 443, Note: "[built-in] Node.js runtime and headers"},
+		{Host: "deb.debian.org", Port: 80, Note: "[built-in] Debian packages"},
+		{Host: "deb.debian.org", Port: 443, Note: "[built-in] Debian packages"},
+		{Host: "security.debian.org", Port: 80, Note: "[built-in] Debian security updates"},
+		{Host: "security.debian.org", Port: 443, Note: "[built-in] Debian security updates"},
+		{Host: "github.com", Port: 443, Note: "[built-in] git clone, release downloads"},
+		{Host: "codeload.github.com", Port: 443, Note: "[built-in] git clone, release tarballs"},
+		{Host: "objects.githubusercontent.com", Port: 443, Note: "[built-in] GitHub release assets"},
+		{Host: "proxy.golang.org", Port: 443, Note: "[built-in] Go module proxy"},
+		{Host: "sum.golang.org", Port: 443, Note: "[built-in] Go checksum database"},
+	}
+}
+
 // seedTargetGateExemptions stores the initial exemption list once: the package
 // sources of the runtime image, so that a package install does not ask for an
 // approval. Gated by a settings flag like the rule seeds: the list is owned by
@@ -536,13 +559,7 @@ func (d *DB) seedTargetGateExemptions() error {
 	if v, _, _ := d.GetSetting("target_gate_exempt_seed_v1"); v == "done" {
 		return nil
 	}
-	raw, err := json.Marshal([]TargetExemption{
-		{Host: "pypi.org", Port: 443, Note: "[built-in] Python package index"},
-		{Host: "files.pythonhosted.org", Port: 443, Note: "[built-in] Python package files"},
-		{Host: "registry.npmjs.org", Port: 443, Note: "[built-in] npm registry"},
-		{Host: "deb.debian.org", Port: 80, Note: "[built-in] Debian packages"},
-		{Host: "deb.debian.org", Port: 443, Note: "[built-in] Debian packages"},
-	})
+	raw, err := json.Marshal(packageSourceExemptions())
 	if err != nil {
 		return err
 	}
@@ -550,4 +567,55 @@ func (d *DB) seedTargetGateExemptions() error {
 		return err
 	}
 	return d.SetSetting("target_gate_exempt_seed_v1", "done")
+}
+
+// seedTargetGateExemptionsV2 adds the package sources the v1 list missed:
+// git clone, `go install` and Debian security updates. Without them a worker
+// that installs from GitHub, from the Go proxy or from security.debian.org
+// still lands on the approval page, which is the one thing a runtime install
+// must not do.
+//
+// A top-up, not a rewrite: an entry already in the list is left as the operator
+// has it (note included), and an entry the operator removed is not restored —
+// the hosts added here are ones v1 never wrote, so their absence means the
+// operator has not seen them, not that they were dropped. Own flag, because the
+// v1 seed reaches no database that already ran it.
+func (d *DB) seedTargetGateExemptionsV2() error {
+	if v, _, _ := d.GetSetting("target_gate_exempt_seed_v2"); v == "done" {
+		return nil
+	}
+	list, _, err := d.TargetExemptions()
+	if err != nil {
+		return err
+	}
+	have := make(map[string]bool, len(list))
+	for _, e := range list {
+		have[TargetKey(e.Host, e.Port)] = true
+	}
+	added := false
+	for _, e := range packageSourceExemptions() {
+		if !have[TargetKey(e.Host, e.Port)] {
+			have[TargetKey(e.Host, e.Port)] = true
+			list = append(list, e)
+			added = true
+		}
+	}
+	if added {
+		raw, err := json.Marshal(list)
+		if err != nil {
+			return err
+		}
+		if err := d.ReplaceTargetExemptions(list, "[built-in] package sources v2", digestOf(raw)); err != nil {
+			return err
+		}
+	}
+	return d.SetSetting("target_gate_exempt_seed_v2", "done")
+}
+
+// digestOf is the exemption-list digest as the interceptor computes it (full
+// sha256 of the canonical JSON), so a seeded change carries the same identity
+// in the log as an operator's change.
+func digestOf(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }

@@ -10,6 +10,7 @@ Companion to `api-security`. Standing finding quality gates apply — a 200 on s
 ## Boundaries
 
 - Two accounts minimum: one owner, one attacker. Without a second identity you are testing guessability, not authorization.
+- No second account yet? `auth-account-lifecycle` Phase 5 gets one — captcha bypass, OTP/activation abuse, plus-alias and partner/mobile registration endpoints. Record it with `save_task_credential` so later intents reuse the session instead of re-registering.
 - Read before write. Prove the read boundary first, then the write boundary on at most three non-owned objects.
 - Restore anything you modify. Record every touched object ID.
 - Sequential IDs are the easy case; test UUIDs and slugs too, because a UUID that leaks in a list response is just as broken.

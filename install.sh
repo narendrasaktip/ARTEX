@@ -252,6 +252,12 @@ install_docker(){
   docker image inspect artex:local >/dev/null 2>&1 \
     || die "the panel build did not produce artex:local; the worker image cannot be built"
   "${COMPOSE_CMD[@]}" --profile build-only build artex-worker artex-egress-proxy
+  # The agent's prompt names these tools and the skills wordlists; a silent build
+  # regression must stop here, not in a live task. One list in
+  # scripts/worker_healthcheck.sh, shared with deploy.sh and update.sh.
+  docker run --rm -v "$PWD/scripts/worker_healthcheck.sh:/worker_healthcheck.sh:ro" \
+    --entrypoint sh artex-worker:local /worker_healthcheck.sh \
+    || die "the worker image failed its post-build healthcheck"
   info "starting..."
   "${COMPOSE_CMD[@]}" up -d
   ok "started → http://localhost:8787"

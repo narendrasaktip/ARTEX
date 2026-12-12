@@ -104,7 +104,15 @@ RUN pip install --no-cache-dir --break-system-packages \
       pyyaml==6.0.2 \
       jinja2==3.1.4 \
       colorama==0.4.6 \
-      tqdm==4.67.1
+      tqdm==4.67.1 \
+      httpx==0.28.1 \
+      h2==4.1.0 \
+      pycryptodome==3.21.0 \
+      cryptography==44.0.0 \
+      qrcode==8.0
+# httpx/h2: HTTP/2 client for smuggling and desync probes. pycryptodome +
+# cryptography: webhook signature forgery and JWT work. qrcode: QRIS payload
+# decoding. The worker image inherits this block and adds only its own extras.
 # Node 22 from the official nodejs.org tarball: bookworm's apt nodejs is 18,
 # Playwright requires >=20, and 20 is end-of-life. 22 matches the CI and release
 # workflows. Verified against a digest pinned here rather than against the fetched
@@ -198,6 +206,7 @@ RUN set -eux; \
     jadx --version >/dev/null; \
     java -jar /opt/ysoserial/ysoserial-all.jar 2>&1 | grep -q ysoserial; \
     /opt/pytools/bin/python -c 'import impacket, ldap3'; \
+    python3 -c "import requests, bs4, lxml, httpx, h2, Crypto, cryptography, qrcode"; \
     test -x /opt/donpapi/bin/donpapi; \
     templates="$(nuclei -tl -silent -duc | wc -l)"; \
     echo "nuclei templates visible at build time: $templates"; \

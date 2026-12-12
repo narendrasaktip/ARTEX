@@ -1,6 +1,6 @@
 ---
 name: waf-bypass
-description: "Invoke skill when a WAF, CDN, or reverse proxy blocks or filters the payloads the engagement needs: fingerprint the device, find the real origin behind the CDN, then defeat the filter with encoding, case, comment, whitespace, parameter pollution, content-type and method mutation, chunked/oversized bodies, and header spoofing — and prove the bypass by getting the payload to the backend."
+description: "Invoke skill when a WAF, CDN, or reverse proxy blocks or filters the payloads the engagement needs: fingerprint the device, decide whether the block is TLS/HTTP2 fingerprint-shaped (Cloudflare) before mutating anything, find the real origin behind the CDN, replay a harvested cf_clearance from the same egress, then defeat the filter with encoding, case, comment, whitespace, parameter pollution, content-type and method mutation, chunked/oversized bodies, and header spoofing — and prove the bypass by getting the payload to the backend."
 ---
 
 # WAF bypass
@@ -23,7 +23,7 @@ curl -sI https://target.tld | head -30 # server, cf-ray, x-sucuri, x-akamai
 
 Read the block page itself: vendor string, ray ID, error code, cookie name. A 403 with `cf-ray` is Cloudflare; `x-sucuri-id` is Sucuri; `Reference #18.` is Akamai. Note the exact rule that fired — SQL keyword, XSS tag, path traversal, or a generic anomaly score.
 
-## Phase 2: find the origin behind the CDN
+## Phase 2a: find the origin behind the CDN
 
 The WAF is only in front. Reach the backend directly and the filter is gone.
 
@@ -37,6 +37,87 @@ curl -sI --resolve target.tld:443:ORIGIN_IP https://target.tld
 ```
 
 Also try the bare IP with `Host:` set, alternate ports (8080, 8443, 2082, 2083, 2095), and IPv6. A `--resolve` hit that returns the app without `cf-ray` is the origin.
+
+## Phase 2b: the Cloudflare bot layer — fingerprint first, then clearance
+
+Origin discovery only helps when there *is* an origin. Most small Indonesian targets
+sit entirely behind Cloudflare's free plan with nothing to find behind it. Then the
+filter is not reading your payload at all — it scored the **TLS ClientHello** and the
+**HTTP/2 settings** before a single header was parsed. Every Phase 3 mutation is then
+wasted: the block has nothing to do with `SEL/**/ECT`.
+
+The test is one request. If it fails, the whole payload-mutation ladder is moot:
+
+```bash
+python3 skills/waf-bypass/scripts/cfprobe.py sweep --url https://target.tld
+# verdict pass → the fingerprint is fine; the block is payload-shaped, go to Phase 3
+# verdict challenge → JS/scores; harvest cf_clearance from the browser (below)
+# verdict block     → a WAF rule fired; Phase 3 mutation applies after all
+```
+
+`curl_cffi` (in the image) wraps curl-impersonate and emits a real browser's ClientHello.
+`sweep` tries each impersonation until one produces a `pass`, then prints the one to use
+for the rest of the run. Do not continue with plain `curl` or python `requests` — their
+JA3 matches no browser that ever existed.
+
+`--impersonate chrome` is the alias for the newest profile the installed version knows;
+`cfprobe.py list` prints the exact set. Never hardcode a version from memory: `curl_cffi`
+0.7.4 (the pinned build) tops out at `chrome124`, and asking for a newer string raises
+"Impersonating unknown browser" rather than falling back.
+
+Once a fingerprint passes, pass it to every later tool that can take it; for the rest,
+route through a browser session instead of argv:
+
+- `curl_cffi` / `cfprobe.py --impersonate chrome` — the default for API probes.
+- `curl --http2` still fails: curl's own JA3 is not browser-shaped. Use the python path.
+- Anything that cannot impersonate goes through `playwright-cli` (browser has the real
+  fingerprint by construction) or is abandoned for that host.
+
+### Getting `cf_clearance` and replaying it
+
+The JS challenge (`Just a moment...`, `#challenge-form`, `cf_chl_opt`) is passed by a
+real browser executing the script; the resulting `cf_clearance` cookie is bound to the
+**IP that earned it**. Two rules follow: harvest and replay from the same egress, and
+re-harvest when the egress rotates.
+
+```bash
+# 1. Harvest in the image's Chromium, from the egress you will replay from.
+CHROMIUM=/usr/local/bin/chromium HTTPS_PROXY="$ARTEX_EGRESS_PROXY" \
+  node skills/waf-bypass/scripts/harvest_clearance.js https://target.tld cookies.json
+# exit 0 = cleared with cf_clearance in the jar
+# exit 3 = challenge never cleared (raise CF_TIMEOUT_MS, or solve headful with CF_HEADFUL=1)
+# exit 4 = cleared with NO cf_clearance → the host is not challenging; skip replay, use sweep
+
+# 2. Replay the jar through the same egress.
+python3 skills/waf-bypass/scripts/cfprobe.py replay \
+  --url https://target.tld/api/endpoint \
+  --cookies cookies.json --impersonate chrome \
+  --proxy "$ARTEX_EGRESS_PROXY"
+```
+
+`replay` prints the jar names, then the verdict. A `challenge` verdict on replay means
+the cookie is stale or the IP changed — re-harvest, do not re-run the request.
+
+The jar passed to `replay` is filtered to `cf_*` / `__cf*` before the request. A
+Playwright dump carries the target's own session and CSRF cookies too, and replaying
+those into an unrelated request is how a working probe turns into an unexplained 403.
+Add them back deliberately (one cookie at a time, via your own request script) when the
+intent needs an authenticated session.
+
+`__cf_bm` is a separate, short-lived (~30 min) bot-score cookie; it rides along in the
+same jar and needs no special handling once harvested with `cf_clearance`.
+
+### Turnstile and what is not automated
+
+Turnstile (`challenges.cloudflare.com`, `.cf-turnstile`) on a normal page is usually
+**not enforced server-side** — `auth-account-lifecycle` Phase 1 covers the token-omission
+and static-string tests, and those are cheaper than any bypass. Only when the backend
+actually calls `siteverify` does the widget matter, and then it is handed to the operator
+(`server/sharedbrowser.go` already detects the widget and surfaces it).
+
+Never claim a Cloudflare bypass from a `200` alone. `cfprobe.py` scores a challenge page
+that returns `200` as `challenge`, not `pass`, exactly because that mistake is the one
+that sends a worker home with nothing.
 
 ## Phase 3: encoding and syntax mutation
 
@@ -75,6 +156,8 @@ Replay the winning request three times. Then run the real attack through the byp
 | Tool | Use | Notes |
 |---|---|---|
 | wafw00f | fingerprint the device | already in the worker image |
+| cfprobe.py | TLS/HTTP2 fingerprint sweep, cf_clearance replay | `sweep` / `check` / `replay` / `list` / `selfcheck`; needs `curl_cffi` |
+| harvest_clearance.js | solve the JS challenge in Chromium, write the jar for `replay` | `node harvest_clearance.js URL out.json`; needs `puppeteer-core` + `/usr/local/bin/chromium` |
 | nomore403 | 403/401 bypass path and header set | `-u URL`, `--jsonl -o out.jsonl` |
 | byp4xx | verb, header, UA, extension, path mutation | `--rate N` to stay under the ban threshold |
 | x8 | hidden parameter discovery behind the filter | amd64 only; `-w wordlist` |
@@ -87,6 +170,7 @@ Replay the winning request three times. Then run the real attack through the byp
 ## Completion self-check
 
 - [ ] device fingerprinted, vendor and rule class named.
+- [ ] `cfprobe.py sweep` run — the TLS layer ruled in or out before any payload work.
 - [ ] origin-behind-CDN attempted before payload mutation.
 - [ ] the bypass request captured in full and replayed three times.
 - [ ] the real attack run through the bypass, backend behaviour shown.
@@ -97,6 +181,8 @@ Replay the winning request three times. Then run the real attack through the byp
 
 - Restate the intent in one line and do only that; no opportunistic detours.
 - Fingerprint before mutating; write the `wafw00f` output into the task directory first.
+- On a Cloudflare host, run `cfprobe.py sweep` before touching a payload. A `block` verdict without that step is an untested claim.
+- Replay `cf_clearance` from the same egress that earned it; record a stale-jar result as environmental, not as a bypass failure.
 - One mutation per request; log the exact request line, headers, and status for each.
 - Record each candidate as a fact with its evidence: payload, encoding, status, response body.
 - Stop on the first environmental failure (missing tool, blocked egress, TLS/proxy) and hand off with one copy-pastable command.
@@ -107,6 +193,10 @@ Replay the winning request three times. Then run the real attack through the byp
 ## Penetration testing checklist
 
 - [ ] `wafw00f -a` run, vendor and rule class recorded.
+- [ ] `cfprobe.py sweep` run on a Cloudflare host: verdict pass / challenge / block recorded, and the passing `--impersonate` carried into every later probe.
+- [ ] on `challenge`, `cf_clearance` harvested with `harvest_clearance.js` from the **same egress** and replayed (`cfprobe.py replay`); a stale jar recorded as stale, not as a failed bypass.
+- [ ] `harvest_clearance.js` exit 4 ("cleared, no cf_clearance") recorded as *the host is not challenging* — that is a negative result, not a failed bypass.
+- [ ] Turnstile tested by token omission and static string first, before any bypass attempt.
 - [ ] origin discovery: crt.sh SANs, direct/dev/staging/mail hosts, bare IP with `Host:`, alternate ports.
 - [ ] case, comment, whitespace, and encoding mutations against the named rule class.
 - [ ] content-type, method, and parameter-pollution swaps.

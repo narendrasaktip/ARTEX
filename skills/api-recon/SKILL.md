@@ -87,6 +87,7 @@ Recon may only be declared complete when all of the following hold:
 |---|---|---|---|
 | **A (static)** | After Phase 0, before the **first** harvest/spider run | `harvest_static.py` / `spider_mpa.py` | **Most sites run fine with the default regex**; only adjust the endpoint regex, webpack/Vite `publicPath`, or MPA exclude/cookie when the manifest/dialect does not match |
 | **B (runtime)** | After Phase 2, before running depth/coverage | `runtime_harvest.js` / `preload.js` + `config.json` | Cookie/localStorage keys, neutralized success values, stubs, login regex, API prefix, hash/history routing |
+| **C (deep)** | After Phase 1b, before Phase 2 | `js_deep.py` | Nothing usually; add a provider prefix to `PROVIDER_PATTERNS` when the target uses a gateway not in the list |
 
 **Mandatory SPA ordering** (not swappable; phase numbers take precedence over "explore first, script later"):
 
@@ -121,6 +122,7 @@ Recon may only be declared complete when all of the following hold:
 Phase 0 classify + OUTDIR
   → Gate A → Phase 1 harvest (★ run immediately ★)
   → Phase 1b parameter reverse engineering
+  → Phase 1c JS deep review (source maps, deobfuscation, secrets)
   → Phase 2 three auth gates → config.json
   → Gate B → Phase 3 runtime + parameter matrix
   → Phase 4 permission tree (if needed) → rerun Phase 3
@@ -132,11 +134,12 @@ Check items off in order; **do not move to the next phase before the previous on
 1. [ ] **Phase 0**: initial SPA/MPA triage; create `OUTDIR` → [Phase 0](#phase-0--classification)
 2. [ ] **Gate A + Phase 1**: copy the script → harvest **immediately** → verify with `wc -l` → [Phase 1](#phase-1--static)
 3. [ ] **Phase 1b**: anchor window expansion + binding layer → `param_candidates.json` → [Phase 1b](#phase-1b--parameter-reverse-engineering)
-4. [ ] **Phase 2**: the three auth gates → `config.json` → [Phase 2](#phase-2--the-three-auth-gates)
-5. [ ] **Gate B**: adjust the runtime scripts → [Phase 3](#phase-3--runtime)
-6. [ ] **Phase 3**: depth / coverage / both; confirm we are inside the shell; parameter trigger matrix → `param_samples.json`
-7. [ ] **Phase 4** (if needed): permission tree → patch stubs → rerun Phase 3 → [Phase 4](#phase-4--permission-tree-restoration)
-8. [ ] **Phase 5**: merge outputs + report + `insert_assets` → [Phase 5](#phase-5--merge-and-report)
+4. [ ] **Phase 1c**: `js_deep.py` source maps + deobfuscation + secret hunt → `secrets.json` → [Phase 1c](#phase-1c--js-deep-review)
+5. [ ] **Phase 2**: the three auth gates → `config.json` → [Phase 2](#phase-2--the-three-auth-gates)
+6. [ ] **Gate B**: adjust the runtime scripts → [Phase 3](#phase-3--runtime)
+7. [ ] **Phase 3**: depth / coverage / both; confirm we are inside the shell; parameter trigger matrix → `param_samples.json`
+8. [ ] **Phase 4** (if needed): permission tree → patch stubs → rerun Phase 3 → [Phase 4](#phase-4--permission-tree-restoration)
+9. [ ] **Phase 5**: merge outputs + report + `insert_assets` → [Phase 5](#phase-5--merge-and-report)
 
 ---
 
@@ -243,6 +246,47 @@ The interceptor gate (Phase 2) is also where globally injected fields get read (
 #### 1b.4 — Connecting to Phase 3
 
 Candidate fields come from the static/binding layers; **required/optional/conditional dependencies** need the Phase 3 parameter matrix + diff + Phase 5 error-driven inference.
+
+---
+
+## Phase 1c — JS deep review
+
+Harvest stops at "what paths exist". Phase 1c answers "what is inside the bundle": recovered source, deobfuscated strings, and the keys that sign requests. Run it after Phase 1b, before Phase 2, because the secrets it finds decide whether the auth gates are even the right target.
+
+```bash
+cp scripts/js_deep.py OUTDIR/js_deep.py
+python3 OUTDIR/js_deep.py OUTDIR/js OUTDIR --base <BASE_URL>
+```
+
+Outputs into `OUTDIR/`:
+
+| File | Contents |
+|---|---|
+| `srcmap/` | Recovered source tree from `sourcesContent` — real source files, not minified |
+| `deob/` | String-array-unpacked and `\xNN`/`\uNNNN`-unescaped copies |
+| `api_deep.txt` | Endpoints found only in recovered/deobfuscated code (harvest missed them) |
+| `secrets.json` | Key candidates with the evidence that surfaced them |
+
+Three recovery paths, all tried per bundle:
+
+1. `//# sourceMappingURL=` comment, including inline `base64` data URIs.
+2. Sibling `<file>.map` fetch — 404 is the common case, not the exception; a recovered map is the highest-value result in this phase.
+3. String-array unpacking: `_0xabc[N]` references resolved to their literal, so `_0xab[0x12]("/api/v1/pay")` becomes readable.
+
+Secret classes flagged, in priority order:
+
+| Class | What it means | Next move |
+|---|---|---|
+| `provider-prefix` | `SB-Mid-server-`, `xnd_`, `BRN-`, PEM block | Payment key in the bundle → `payment-gateway`, forge the callback |
+| `hmac-callsite` | Key literal passed to `createHmac`/`hmac.new`/`CryptoJS.HmacSHA*` | The price-token key → `business-logic` Phase 3b |
+| `assignment-entropy` | High-entropy literal assigned to `*_KEY`/`*_SECRET` | Verify by use, not by name |
+| `recaptcha`/`turnstile` | Site key | Public by design — note it, do not report it |
+
+Rules:
+
+- A site key in a bundle is not a finding. A **server** key is, and only once a forged callback is accepted.
+- `secrets.json` entries are candidates. Confirm each one by using it — sign a request and see if the target accepts it.
+- Bundle recovered to real source → read the source, not the bundle. The source is the audit target now.
 
 ---
 

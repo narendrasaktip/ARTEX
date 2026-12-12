@@ -226,7 +226,7 @@ func (s *Server) pgDeleteConversation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.removeConversationSpill(c.ID)
-	s.deleteConversationSandbox(c.ID)
+	_ = s.deleteConversationSandbox(c.ID)
 	writeJSON(w, 200, map[string]any{"deleted": c.ID})
 }
 
@@ -235,15 +235,17 @@ func (s *Server) pgDeleteConversation(w http.ResponseWriter, r *http.Request) {
 // leaked a bridge network until Docker ran out of address pools and every new
 // conversation chat failed with "all predefined address pools have been fully
 // subnetted". Best-effort: the row is already gone, so a failure is only logged.
-func (s *Server) deleteConversationSandbox(id int64) {
+func (s *Server) deleteConversationSandbox(id int64) error {
 	if s.sandboxClient == nil || s.sandboxMode != sandbox.ModeRequired {
-		return
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := s.sandboxClient.Delete(ctx, s.convBusyKey(id)); err != nil && !errors.Is(err, sandbox.ErrNotFound) {
+	_, err := s.sandboxClient.Delete(ctx, s.convBusyKey(id))
+	if err != nil && !errors.Is(err, sandbox.ErrNotFound) {
 		log.Printf("[conv %d] delete sandbox resources: %v", id, err)
 	}
+	return err
 }
 
 // removeConversationSpill removes the command-output spill directory of a deleted
@@ -317,7 +319,7 @@ func (s *Server) pgDeleteConversationsBatch(w http.ResponseWriter, r *http.Reque
 	for _, id := range deleted {
 		deletedSet[id] = struct{}{}
 		s.removeConversationSpill(id)
-		s.deleteConversationSandbox(id)
+		_ = s.deleteConversationSandbox(id)
 	}
 	items := make([]conversationDeleteItem, 0, len(ids))
 	for _, id := range ids {

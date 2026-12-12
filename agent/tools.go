@@ -1390,6 +1390,7 @@ func (t *ToolSet) nodeDetail() actool.CoreTool {
 type intentItem struct {
 	NotBefore    string            `json:"not_before"`
 	Summary      string            `json:"summary"`
+	Lane         string            `json:"lane"`
 	AssetIDs     []json.RawMessage `json:"asset_ids"`
 	ParentIDs    []json.RawMessage `json:"parent_ids"`
 	Priority     int               `json:"priority"`
@@ -1458,6 +1459,12 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 		}
 	}
 	payload := map[string]any{"summary": it.Summary}
+	if lane := strings.TrimSpace(it.Lane); lane != "" {
+		if !db.ValidLane(lane) {
+			return 0, fmt.Errorf("lane %q is not one of %v", lane, db.LaneNames())
+		}
+		payload["lane"] = lane
+	}
 	if it.NotBefore != "" {
 		payload["not_before"] = it.NotBefore
 	}
@@ -1504,8 +1511,9 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 		"★Batch preferred: put multiple new directions filtered in one round into the intents array in a single submission (saves round trips vs. one call per item). Returns an ids array, same length and order as intents (failed items get id=0, details in errors). For a single intent, omit intents and pass the top-level summary.\n"+
 		"Stateful targets: check mutation_leases / lease_status before dispatching a competing mutating intent on an already-leased host (prefer read-only work, wait, or kill_work if stale).",
 		obj(map[string]any{
-			"intents":        map[string]any{"type": "array", "description": "[Prefer this] array of exploration directions to add, processed in order. Each element has the same fields as the top-level ones below (summary/asset_ids/parent_ids/priority). The returned ids match this array in length and order.", "items": map[string]any{"type": "object"}},
+			"intents":        map[string]any{"type": "array", "description": "[Prefer this] array of exploration directions to add, processed in order. Each element has the same fields as the top-level ones below (summary/lane/asset_ids/parent_ids/priority). The returned ids match this array in length and order.", "items": map[string]any{"type": "object"}},
 			"summary":        str("[single] one sentence describing this exploration direction: what to do + why. Just write the direction clearly; asset ids are not required."),
+			"lane":           map[string]any{"type": "string", "enum": append([]string{""}, db.LaneNames()...), "description": "Optional attack lane. Tag an intent with a lane when it shares a prerequisite with other work, and declare that prerequisite in consumes — the dispatcher then refuses to run it until the prerequisite capability is held+verified, and blocks it with a plan-readable reason instead of burning a worker on a guaranteed failure. recon (surface/endpoints/params), auth-session (a usable account/session), payment-gateway (an invoice or callback to forge), business-logic (price token/ledger/state machine), object-auth (a second identity for cross-tenant reach), crypto-secret (a key/hash to crack or forge). Leave empty for ordinary work."},
 			"asset_ids":      map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "the [target asset ids] this direction tests/attacks (**pass whenever possible**, 0/1/many; these are asset ids from list_assets, not exploration node ids): which assets (sites/endpoints/parameters/hosts etc.) this direction targets. Whenever the direction revolves around concrete assets, be sure to pass them — it is the structured marker of 'which targets this exploration hits', used for coverage dedup and linking the intent into the asset lineage. Leave empty only for pure global recon with truly no concrete target assets."},
 			"not_before":     str("Optional RFC3339 time; do not execute this intent before it is due."),
 			"parent_ids":     map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "upstream anchor ids (optional, 0/1/many): which [confirmed fact/finding] nodes this direction is synthesized from. **Only existing fact/finding node ids may be passed — not intents/goals/hints** — an intent must anchor on confirmed knowledge, finding-driven rather than planned out of thin air. Pass several when multiple facts jointly produce one new intent; leave empty for a top-level brand-new recon direction (it is automatically attached to the task's origin fact)."},

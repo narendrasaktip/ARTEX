@@ -71,6 +71,23 @@ func main() {
 		log.Printf("[runner] recovered %d managed task container(s) by label", n)
 	}
 
+	// Reap orphan task networks periodically, not only at boot: a conversation
+	// deleted while the runner is up leaves a network behind, and Docker has only
+	// 31 predefined address pools — once they are gone every new task fails with
+	// "all predefined address pools have been fully subnetted".
+	go func() {
+		t := time.NewTicker(5 * time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				backend.PruneOrphanNetworks(ctx)
+			}
+		}
+	}()
+
 	rs, err := sandbox.NewRunnerServer(token, version, backend)
 	if err != nil {
 		log.Fatalf("[runner] init failed: %v", err)

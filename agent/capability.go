@@ -161,6 +161,17 @@ func (t *ToolSet) recordCapability() actool.CoreTool {
 			for _, provID := range validProving {
 				_ = t.ts.Link(provID, db.RelDerivedFrom, id)
 			}
+			// A newly held, verified capability is what a lane gate was waiting for.
+			// Release every gated intent now; the gate re-evaluates each one at claim
+			// time and re-blocks the ones still missing something, so reopening broadly
+			// cannot let unmet work run.
+			if status == "held" && verified {
+				if n, err := t.ts.ReopenIntentsByBlockedReasonPrefix(db.LaneGateReasonPrefix); err != nil {
+					slog.Warn("[capability] reopen gated intents", "err", err)
+				} else if n > 0 {
+					slog.Info("[capability] released gated intents", "count", n)
+				}
+			}
 			return jsonResult(map[string]any{
 				"id":       id,
 				"status":   status,

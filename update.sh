@@ -251,28 +251,11 @@ update_docker(){
     || die "the panel build did not produce artex:local; the worker image cannot be built"
   "${COMPOSE_CMD[@]}" --profile build-only build artex-worker artex-egress-proxy
   # The agent's prompt names these tools and the skills wordlists; a silent build
-  # regression must stop here, not in a live task.
-  docker run --rm --entrypoint sh artex-worker:local -c '
-    for b in curl nmap nuclei httpx subfinder katana amass ffuf dalfox sqlmap whatweb wapiti fierce wafw00f hydra john socat masscan dirb proxychains4 sshpass gobuster wfuzz sslscan testssl dnsrecon dnsx naabu tlsx cdncheck dirsearch arjun python3 jq node npm playwright searchsploit; do
-      command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }
-    done
-    for b in hashcat xxd binwalk checksec apktool mitmproxy java ruby gcc make pipx unzip \
-      interactsh-client gowitness kubectl jadx ysoserial gopherus ssrfmap enum4linux-ng jwt_tool nxc frida objection \
-      sstimap commix smuggler cloud_enum subjack linpeas sliver-server sliver-client certipy bloodhound-python \
-      bbot chisel ligolo-agent ligolo-proxy \
-      secretsdump dpapi dpapidump getST getTGT GetNPUsers GetUserSPNs ticketer ticketConverter \
-      goldenPac raiseChild regsecrets reg dacledit owneredit rbcd addcomputer changepasswd \
-      lookupsid samrdump wmiexec psexec smbclient ntlmrelayx mssqlclient pypykatz lsassy donpapi \
-      pwsh monkey365 nomore403 crlfuzz cloudflared byp4xx whatwaf; do
-      command -v "$b" >/dev/null || { echo "worker image is missing $b" >&2; exit 1; }
-    done
-    command -v x8 >/dev/null || echo "note: x8 is amd64-only, absent on arm64"
-    command -v tor >/dev/null || { echo "worker image is missing tor" >&2; exit 1; }
-    test -f /usr/local/bin/winPEASx64.exe
-    test -f /usr/local/bin/mimikatz.exe; test -f /usr/local/bin/mimikatz32.exe
-    node -e "require(\"puppeteer-core\")"
-    python3 -c "import aiohttp"
-    test -f /app/skills/api-recon/wordlists/api.txt' >/dev/null
+  # regression must stop here, not in a live task. One list in
+  # scripts/worker_healthcheck.sh, shared with install.sh and deploy.sh.
+  docker run --rm -v "$PWD/scripts/worker_healthcheck.sh:/worker_healthcheck.sh:ro" \
+    --entrypoint sh artex-worker:local /worker_healthcheck.sh \
+    || die "the worker image failed its post-build healthcheck"
   repair_forked_migrations
   info "Recreating artex and artex-runner (schema migrates automatically on restart)…"
   "${COMPOSE_CMD[@]}" up -d artex

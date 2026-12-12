@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
@@ -20,6 +21,63 @@ type DiscoveryWordlistRun struct {
 	Wordlist      string   `json:"wordlist"`
 	EntriesTested int      `json:"entries_tested"`
 	Discovered    []string `json:"discovered,omitempty"`
+}
+
+// UnmarshalJSON decodes `discovered` leniently. Models routinely send a count
+// ("discovered": 0) or a single path as a bare string instead of a list; the
+// strict []string decode rejected the whole artifact, so record_coverage failed
+// with a type error and the agent burned turns retrying a payload it had
+// already got right. A number carries no path information — drop it.
+func (r *DiscoveryWordlistRun) UnmarshalJSON(b []byte) error {
+	var shadow struct {
+		Wordlist      string          `json:"wordlist"`
+		EntriesTested json.RawMessage `json:"entries_tested"`
+		Discovered    json.RawMessage `json:"discovered"`
+	}
+	if err := json.Unmarshal(b, &shadow); err != nil {
+		return err
+	}
+	r.Wordlist = shadow.Wordlist
+	r.EntriesTested = looseInt(shadow.EntriesTested)
+	r.Discovered = looseStrings(shadow.Discovered)
+	return nil
+}
+
+// looseInt accepts a JSON number, a numeric string, or null. Anything else is 0.
+func looseInt(raw json.RawMessage) int {
+	if len(raw) == 0 {
+		return 0
+	}
+	var n int
+	if err := json.Unmarshal(raw, &n); err == nil {
+		return n
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		if v, cerr := strconv.Atoi(strings.TrimSpace(s)); cerr == nil {
+			return v
+		}
+	}
+	return 0
+}
+
+// looseStrings accepts a JSON array of strings, a single bare string, or null.
+// A number is treated as "no paths" — it is a count, not a discovery.
+func looseStrings(raw json.RawMessage) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var list []string
+	if err := json.Unmarshal(raw, &list); err == nil {
+		return list
+	}
+	var one string
+	if err := json.Unmarshal(raw, &one); err == nil {
+		if t := strings.TrimSpace(one); t != "" {
+			return []string{t}
+		}
+	}
+	return nil
 }
 
 // DiscoveryArtifact captures the 5 mandatory quality checks before a route space

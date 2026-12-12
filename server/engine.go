@@ -1859,6 +1859,16 @@ func sleepCtx(ctx context.Context, d time.Duration) (done bool) {
 func (e *Engine) claimNext(t *Task, name string) (*db.Node, string) {
 	fr, _ := t.Store.ReadyFrontier(20)
 	for _, in := range fr {
+		// Lane gate: an intent whose declared prerequisite capability is not held
+		// must never reach a worker. Blocking it here (before the claim) keeps the
+		// frontier honest — the planner sees a blocked intent with a reason it can
+		// plan against, instead of a worker spending a run to discover the same.
+		if ok, reason, err := t.Store.IntentLaneGate(in); err == nil && !ok {
+			if err := t.Store.SetIntentBlockedReason(in.ID, reason); err == nil {
+				log.Printf("[worker %s] task %s intent #%d held by lane gate: %s", name, t.ID, in.ID, reason)
+				continue
+			}
+		}
 		if token, _ := t.Store.ClaimIntentToken(in.ID, name); token != "" {
 			return in, token
 		}

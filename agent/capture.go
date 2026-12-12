@@ -129,9 +129,11 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 			if ev.ToolResult.IsError {
 				// log.Printf, not slog: the body is multi-line and the sink keeps real
 				// newlines (slog's text handler would escape them into one long line).
+				// The first body line rides on the header so `grep 'tool call failed'`
+				// answers "which error, how many" without parsing the body block.
 				ri := RunInfoFrom(ctx)
-				log.Printf("[agent] tool call failed %s[%s]\n%s\n[Output ✕]\n%s",
-					runRef(ri), toolNames[ev.ToolResult.ToolUseID],
+				log.Printf("[agent] tool call failed %s[%s] %s\n%s\n[Output ✕]\n%s",
+					runRef(ri), toolNames[ev.ToolResult.ToolUseID], firstLine(out, 160),
 					toolInputs[ev.ToolResult.ToolUseID], untrustedBody(out))
 			}
 			rec(db.Activity{Kind: "tool_result", Tool: toolNames[ev.ToolResult.ToolUseID], ToolUseID: ev.ToolResult.ToolUseID,

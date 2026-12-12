@@ -219,6 +219,12 @@ func (b *DockerBackend) Recover(ctx context.Context) (int, error) {
 	return adopted, nil
 }
 
+// PruneOrphanNetworks deletes runner-labelled task networks that no live task
+// owns. Exported for the runner's periodic maintenance loop: Recover prunes once
+// at startup, but a network created after boot is never revisited, so one leaked
+// network per abandoned conversation still exhausts Docker's address pools.
+func (b *DockerBackend) PruneOrphanNetworks(ctx context.Context) { b.pruneOrphanNetworks(ctx) }
+
 // pruneOrphanNetworks deletes runner-labelled task networks that no live task
 // owns. Best-effort: a failure is logged, never fatal to startup.
 func (b *DockerBackend) pruneOrphanNetworks(ctx context.Context) {
@@ -817,11 +823,24 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 			"Cmd":        []string{"/usr/local/bin/artex-exec-wrap", "--init"},
 			"User":       fmt.Sprintf("%d:%d", WorkerUID, WorkerGID),
 			"WorkingDir": "/workspace",
+			// The rootfs is read-only (HostConfig.ReadonlyRootfs), so an install
+			// that writes to /usr or the system site-packages fails with EROFS.
+			// These prefixes are the writable ones: /workspace is the rw bind
+			// mount, so a package installed at runtime lands there and every
+			// later exec in the same task sees it without an extra export.
+			// /tmp is excluded on purpose — it is mounted noexec, so a binary
+			// installed there downloads fine and then cannot be executed.
 			"Env": []string{
-				"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+				"PATH=/workspace/.tools/bin:/workspace/.pylibs/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 				"HOME=/home/exec",
 				"LANG=C.UTF-8",
 				"TERM=xterm",
+				"PYTHONPATH=/workspace/.pylibs",
+				"npm_config_prefix=/workspace/.tools",
+				"npm_config_cache=/tmp/.npm-cache",
+				"PIP_CACHE_DIR=/tmp/.pip-cache",
+				"PIP_NO_INPUT=1",
+				"GEM_HOME=/workspace/.tools/gem",
 				"HTTP_PROXY=" + proxyURL,
 				"HTTPS_PROXY=" + proxyURL,
 				"ALL_PROXY=" + socksURL,
